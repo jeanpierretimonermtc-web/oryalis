@@ -150,7 +150,7 @@ export const lightStatusColors: Record<string, { bg: string; text: string }> = {
   lost:        { bg: '#F1F5F9', text: '#64748B' },   // gray   — perdu
   // ── Paliers de santé de relation (calculés, voir relationshipHealth.ts) ──
   up_to_date:   { bg: light.successLight, text: light.success },
-  to_follow_up: { bg: light.warningLight, text: light.warning },
+  to_follow_up: { bg: light.bgDim, text: light.textSecondary },
   overdue:      { bg: light.dangerLight,  text: light.danger },
   dormant:      { bg: light.surfaceContainerHigh, text: light.textTertiary },
 }
@@ -166,7 +166,7 @@ export const darkStatusColors: Record<string, { bg: string; text: string }> = {
   team_member: { bg: '#052E16', text: '#4ADE80' },
   lost:        { bg: '#1E293B', text: '#94A3B8' },
   up_to_date:   { bg: dark.successLight, text: dark.success },
-  to_follow_up: { bg: dark.warningLight, text: dark.warning },
+  to_follow_up: { bg: dark.bgDim, text: dark.textSecondary },
   overdue:      { bg: dark.dangerLight,  text: dark.danger },
   dormant:      { bg: dark.surfaceContainerHigh, text: dark.textTertiary },
 }

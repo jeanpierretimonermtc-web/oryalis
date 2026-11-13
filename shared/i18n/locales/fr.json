@@ -836,9 +836,10 @@
   },
   "relationship_health": {
     "up_to_date": "À jour",
-    "to_follow_up": "À relancer",
+    "to_follow_up": "Sans suite",
     "overdue": "En retard",
-    "dormant": "Dormant"
+    "dormant": "Dormant",
+    "to_follow_up_days": "Sans suite · {{days}} j"
   },
   "prospect_temperatures": {
     "cold": "Froid",
@@ -931,7 +932,10 @@
       "product_name": "Produit / description",
       "is_lrp": "Commande LRP",
       "order_type": "Type de commande",
-      "notes": "Notes (optionnel)"
+      "notes": "Notes (optionnel)",
+      "products": "Produits",
+      "product_name_free": "Ou description libre",
+      "product_name_placeholder": "Kit de démarrage, coffret…"
     },
     "order_types": {
       "customer": "Commande client",
@@ -984,7 +988,11 @@
     "followup_days_label": "J+",
     "followups_confirm": "Confirmer",
     "header_eyebrow": "Mes ventes",
-    "header_subtitle": "Toutes tes commandes du mois, retours déduits."
+    "header_subtitle": "Toutes tes commandes du mois, retours déduits.",
+    "line_qty": "Quantité",
+    "line_price": "Prix unitaire",
+    "renewal_different": "Les mois suivants ont un autre montant",
+    "renewal_different_hint": "Commande reprise à chaque échéance suivante (ex. sans le test du premier mois). Modifiable ensuite sur la page de l’abonnement."
   },
   "followups": {
     "title": "Relances",
@@ -2205,7 +2213,9 @@
     "delete_with_orders_one": "Supprimer aussi la commande de cet abonnement (avec ses PV et relances)",
     "delete_with_orders_other": "Supprimer aussi les {{count}} commandes de cet abonnement (avec leurs PV et relances)",
     "delete_confirm_btn": "Supprimer définitivement",
-    "delete_error": "Impossible de supprimer cet abonnement."
+    "delete_error": "Impossible de supprimer cet abonnement.",
+    "renewal_products_title": "Commande des échéances suivantes",
+    "renewal_products_hint": "Produits et prix repris à chaque renouvellement, par exemple sans le test du premier mois. Vide : la dernière commande est recopiée."
   },
   "lrp": {
     "program_title": "Programme {{name}}",

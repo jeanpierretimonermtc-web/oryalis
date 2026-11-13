@@ -4,7 +4,7 @@
 // colonnes restent en base, gelées, pour compatibilité et historique (voir migration
 // 20260825_recurring_programs.sql).
 import { supabase } from '@/shared/lib/supabase'
-import type { RecurringProgram, RecurringProgramStatus, RecurringProgramEndMode, LrpFrequencyUnit, RecurringRenewalMode } from '@/shared/lib/types'
+import type { RecurringProgram, RecurringProgramStatus, RecurringProgramEndMode, LrpFrequencyUnit, RecurringRenewalMode, OrderProduct } from '@/shared/lib/types'
 
 export interface RecurringProgramInput {
   client_id: string
@@ -26,6 +26,7 @@ export interface RecurringProgramInput {
   brand_id?: string | null
   loyalty_percent?: number | null
   notes?: string | null
+  renewal_products?: OrderProduct[] | null
 }
 
 export type RecurringProgramPatch = Partial<Omit<RecurringProgramInput, 'client_id'>>

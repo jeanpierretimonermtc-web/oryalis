@@ -200,6 +200,8 @@ export interface RecurringProgram {
   brand_id: string | null
   loyalty_percent: number | null
   notes: string | null
+  // Commande type des échéances suivantes ; null = la dernière commande sert de modèle.
+  renewal_products: OrderProduct[] | null
   created_at: string
   updated_at: string
 }
@@ -266,6 +268,8 @@ export interface RelationshipHealth {
   tier: RelationshipHealthTier
   /** true si `manually_inactive` a forcé ce palier, indépendamment de l'activité réelle. */
   overridden: boolean
+  /** Jours depuis le dernier contact, quand aucune action n'est prévue. */
+  daysSinceContact?: number
 }
 
 export type NextActionType = 'call' | 'whatsapp' | 'sms' | 'email' | 'rdv'

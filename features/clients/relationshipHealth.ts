@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import type { RelationshipHealth } from '@/shared/lib/types'
 
 // Reprend les seuils déjà utilisés ailleurs dans l'app (features/alerts/alertService.ts :
@@ -36,6 +37,14 @@ export function computeRelationshipHealth(
 
   const daysSinceContact = Math.floor((nowMs - lastContactMs) / 86400000)
   if (daysSinceContact <= STALE_DAYS) return { tier: 'up_to_date', overridden: false }
-  if (daysSinceContact <= DORMANT_DAYS) return { tier: 'to_follow_up', overridden: false }
+  if (daysSinceContact <= DORMANT_DAYS) return { tier: 'to_follow_up', overridden: false, daysSinceContact }
   return { tier: 'dormant', overridden: false }
+}
+
+// "Sans suite" : aucune action prévue depuis le dernier contact — une information, pas une échéance.
+export function relationshipHealthLabel(health: RelationshipHealth, t: TFunction): string {
+  if (health.tier === 'to_follow_up' && health.daysSinceContact != null) {
+    return t('relationship_health.to_follow_up_days', { days: health.daysSinceContact })
+  }
+  return t(`relationship_health.${health.tier}`)
 }

@@ -8,6 +8,9 @@ import { useClientOrders } from '@/features/orders/useOrders'
 import { updateOrderStatus, confirmOrderFollowups } from '@/features/orders/orderService'
 import { fetchOrderItemsForOrders, getOrderReturnStatus } from '@/features/orders/orderItemService'
 import { OrderEditModal } from '@/features/orders/OrderEditModal'
+import { OrderProductLinesEditor } from '@/features/orders/OrderProductLinesEditor'
+import { generateOrderItemId } from '@/features/orders/orderItemService'
+import { computeOrderProductName, computeOrderProductsTotal } from '@/features/orders/orderService'
 import { LrpProgramFields } from '@/features/clients/LrpProgramFields'
 import { initialLrpProgramValue, buildProgramActivationPatch, getOrderProgramBadge } from '@/features/clients/lrpProgramService'
 import type { LrpProgramValue } from '@/features/clients/lrpProgramService'
@@ -28,7 +31,7 @@ import type { ThemeColors } from '@/shared/theme/colors'
 import { fonts } from '@/shared/theme/fonts'
 import { SOFT_CARD_SHADOW } from '@/shared/theme/elevation'
 import { formatDate } from '@/shared/lib/dateFormat'
-import type { OrderType, ModuleKey, OrderListItem, OrderItem } from '@/shared/lib/types'
+import type { OrderType, ModuleKey, OrderListItem, OrderItem, OrderProduct } from '@/shared/lib/types'
 
 const ORDER_TYPES: OrderType[] = ['customer', 'personal']
 
@@ -75,12 +78,16 @@ export default function ClientOrdersScreen() {
   // LRP-4.1 §9 — récupération explicite si la commande a été enregistrée mais le rattachement
   // au programme a échoué : ne recrée jamais une seconde commande, ne retente que la partie
   // manquante (création/mise à jour du programme + pose du lien).
-  const [programLinkError, setProgramLinkError] = useState<{ orderId: string; value: LrpProgramValue; orderDate: string } | null>(null)
+  const [programLinkError, setProgramLinkError] = useState<{ orderId: string; value: LrpProgramValue; orderDate: string; renewalProducts?: OrderProduct[] | null } | null>(null)
   const [retryingProgramLink, setRetryingProgramLink] = useState(false)
 
-  async function linkOrderToProgram(orderId: string, targetValue: LrpProgramValue, orderDate: string): Promise<void> {
+  // renewalProducts : undefined = commande type inchangée ; null = effacée ; liste = enregistrée.
+  async function linkOrderToProgram(orderId: string, targetValue: LrpProgramValue, orderDate: string, renewalProducts?: OrderProduct[] | null): Promise<void> {
     const targetProgram = activePrograms.find(p => p.id === targetValue.programId) ?? null
-    const patch = buildProgramActivationPatch(targetProgram?.start_date ?? null, targetValue, orderDate)
+    const patch = {
+      ...buildProgramActivationPatch(targetProgram?.start_date ?? null, targetValue, orderDate),
+      ...(renewalProducts !== undefined ? { renewal_products: renewalProducts } : {}),
+    }
     // LRP-4.2 §8 — closure_action_key déterministe par commande : un réessai (retryProgramLink)
     // pour CETTE même commande retrouve le programme déjà créé au 1er essai au lieu d'en créer
     // un second, si l'échec s'est produit après la création du programme mais avant la pose du
@@ -100,7 +107,7 @@ export default function ClientOrdersScreen() {
     if (!programLinkError) return
     setRetryingProgramLink(true)
     try {
-      await linkOrderToProgram(programLinkError.orderId, programLinkError.value, programLinkError.orderDate)
+      await linkOrderToProgram(programLinkError.orderId, programLinkError.value, programLinkError.orderDate, programLinkError.renewalProducts)
       setProgramLinkError(null)
     } catch (e) {
       console.error('[orders.retryProgramLink]', e)
@@ -114,6 +121,7 @@ export default function ClientOrdersScreen() {
   const [showForm, setShowForm]       = useState(false)
   const [date, setDate]               = useState(new Date().toISOString().split('T')[0])
   const [productName, setProductName] = useState('')
+  const [productLines, setProductLines] = useState<OrderProduct[]>([])
   const [amount, setAmount]           = useState('')
   const [isLrp, setIsLrp]             = useState(false)
   const [orderType, setOrderType]     = useState<OrderType>('customer')
@@ -132,6 +140,33 @@ export default function ClientOrdersScreen() {
     setLrpProgramValue(v ? initialLrpProgramValue(activePrograms.length === 1 ? activePrograms[0] : null, date) : null)
   }
 
+  // Commande rattachée à un abonnement ayant une commande type : produits préremplis (modifiables).
+  const selectedProgramId = isLrp ? lrpProgramValue?.programId ?? null : null
+  useEffect(() => {
+    if (!selectedProgramId) return
+    const template = activePrograms.find(p => p.id === selectedProgramId)?.renewal_products ?? []
+    if (template.length === 0) return
+    setProductLines(lines => (lines.length > 0 ? lines : template.map(line => ({ ...line, id: generateOrderItemId() }))))
+  }, [selectedProgramId, activePrograms])
+
+  // Échéances suivantes différentes de cette commande (ex. 1er mois avec test, puis prix normal).
+  const [differentRenewal, setDifferentRenewal] = useState(false)
+  const [renewalLines, setRenewalLines] = useState<OrderProduct[]>([])
+  const selectedProgramHasTemplate = (activePrograms.find(p => p.id === selectedProgramId)?.renewal_products?.length ?? 0) > 0
+  useEffect(() => {
+    const template = activePrograms.find(p => p.id === selectedProgramId)?.renewal_products ?? []
+    setDifferentRenewal(template.length > 0)
+    setRenewalLines(template.map(line => ({ ...line, id: generateOrderItemId() })))
+  }, [selectedProgramId, activePrograms])
+
+  function renewalProductsToSave(): OrderProduct[] | null | undefined {
+    if (!differentRenewal) return selectedProgramHasTemplate ? null : undefined
+    const lines = renewalLines
+      .filter(line => line.name.trim())
+      .map(({ id: _id, returnedQty: _returned, ...line }) => ({ ...line, name: line.name.trim(), qty: Math.max(1, line.qty) }))
+    return lines.length > 0 ? lines : null
+  }
+
   const [pendingOrder, setPendingOrder]     = useState<PendingOrderContext | null>(null)
   const [followupPlan, setFollowupPlan]     = useState<Record<string, { create: boolean; delayDays: number }>>({})
   const [confirmingPlan, setConfirmingPlan] = useState(false)
@@ -140,12 +175,17 @@ export default function ClientOrdersScreen() {
     setErrorMsg(null)
     if (!date.trim()) { setErrorMsg(t('orders.error_date')); return }
     if (!session?.user) return
+    const lines = productLines
+      .filter(line => line.name.trim())
+      .map(line => ({ ...line, name: line.name.trim(), qty: Math.max(1, line.qty) }))
+    if (productLines.length > 0 && lines.length === 0) { setErrorMsg(t('orders.error_products_required')); return }
     setSaving(true)
     try {
       const result = await add(session.user.id, {
         client_id: id,
-        product_name: productName.trim() || '—',
-        amount: amount ? parseFloat(amount) : null,
+        ...(lines.length > 0
+          ? { product_name: computeOrderProductName(lines), amount: computeOrderProductsTotal(lines), products: lines }
+          : { product_name: productName.trim() || '—', amount: amount ? parseFloat(amount) : null }),
         order_date: date,
         is_lrp: isLrp,
         order_type: orderType,
@@ -159,20 +199,24 @@ export default function ClientOrdersScreen() {
       // silencieux : mémorisé pour affichage d'un message explicite + retry ciblé (jamais une
       // seconde commande recréée).
       if (result && isLrp && lrpProgramValue && session?.user) {
+        const renewalProducts = renewalProductsToSave()
         try {
-          await linkOrderToProgram(result.order.id, lrpProgramValue, date)
+          await linkOrderToProgram(result.order.id, lrpProgramValue, date, renewalProducts)
         } catch (e) {
           console.error('[orders.recurringProgramUpdate]', e)
-          setProgramLinkError({ orderId: result.order.id, value: lrpProgramValue, orderDate: date })
+          setProgramLinkError({ orderId: result.order.id, value: lrpProgramValue, orderDate: date, renewalProducts })
         }
       }
 
       setShowForm(false)
       setDate(new Date().toISOString().split('T')[0])
       setProductName('')
+      setProductLines([])
       setAmount('')
       setIsLrp(false)
       setLrpProgramValue(null)
+      setDifferentRenewal(false)
+      setRenewalLines([])
       setOrderType('customer')
       setNotes('')
 
@@ -260,25 +304,45 @@ export default function ClientOrdersScreen() {
               value={date}
               onChangeValue={setDate}
             />
-            <Input
-              label={t('orders.fields.product_name')}
-              value={productName}
-              onChangeText={setProductName}
-              placeholder="doTERRA Copaiba, kit démarrage…"
-            />
-            <Input
-              label={t('orders.fields.amount')}
-              value={amount}
-              onChangeText={setAmount}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-            />
+            <Text style={styles.switchLabel}>{t('orders.fields.products')}</Text>
+            <OrderProductLinesEditor lines={productLines} onChange={setProductLines} />
+            {productLines.length === 0 ? (
+              <>
+                <Input
+                  label={t('orders.fields.product_name_free')}
+                  value={productName}
+                  onChangeText={setProductName}
+                  placeholder={t('orders.fields.product_name_placeholder')}
+                />
+                <Input
+                  label={t('orders.fields.amount')}
+                  value={amount}
+                  onChangeText={setAmount}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                />
+              </>
+            ) : null}
             <View style={styles.switchRow}>
               <Text style={styles.switchLabel}>{t('orders.fields.is_lrp')}</Text>
               <Switch value={isLrp} onValueChange={handleToggleLrp} trackColor={{ true: colors.secondary }} />
             </View>
             {isLrp && isModuleActive('renewals_lrp') && lrpProgramValue ? (
               <LrpProgramFields candidatePrograms={activePrograms} orderDate={date} value={lrpProgramValue} onChange={setLrpProgramValue} />
+            ) : null}
+            {isLrp && lrpProgramValue ? (
+              <>
+                <View style={styles.switchRow}>
+                  <Text style={[styles.switchLabel, { flex: 1 }]}>{t('orders.renewal_different')}</Text>
+                  <Switch value={differentRenewal} onValueChange={setDifferentRenewal} trackColor={{ true: colors.secondary }} />
+                </View>
+                {differentRenewal ? (
+                  <>
+                    <Text style={styles.renewalHint}>{t('orders.renewal_different_hint')}</Text>
+                    <OrderProductLinesEditor lines={renewalLines} onChange={setRenewalLines} />
+                  </>
+                ) : null}
+              </>
             ) : null}
             <View style={styles.typeRow}>
               <Text style={styles.switchLabel}>{t('orders.fields.order_type')}</Text>
@@ -587,6 +651,7 @@ function makeStyles(colors: ThemeColors) {
   formTitle:   { fontSize: 15, fontFamily: fonts.bold, color: colors.text },
   switchRow:   { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
   switchLabel: { fontSize: 15, fontFamily: fonts.medium, color: colors.text, flex: 1 },
+  renewalHint: { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary, lineHeight: 17 },
   typeRow:     { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
   typePicker:  { flexDirection: 'row', gap: 8 },
   typeChip:    { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20, borderWidth: 1.5, borderColor: colors.border },

@@ -41,7 +41,7 @@ export function LrpProgramFields({ candidatePrograms, orderDate, value, onChange
   const selectedProgram = candidatePrograms.find(p => p.id === value.programId) ?? null
   const hasExistingFrequency = selectedProgram?.frequency_value != null && selectedProgram?.frequency_unit != null
   const alreadyActive = selectedProgram?.status === 'active'
-  const [expanded, setExpanded] = useState(!!forceExpanded || !(alreadyActive && hasExistingFrequency) || candidatePrograms.length >= 2)
+  const [expanded, setExpanded] = useState(!!forceExpanded || !(alreadyActive && hasExistingFrequency) || candidatePrograms.length >= 1)
   const [customMode, setCustomMode] = useState(
     hasExistingFrequency && !LRP_FREQUENCY_PRESETS.some(p => p.value === selectedProgram?.frequency_value && p.unit === selectedProgram?.frequency_unit)
   )
@@ -96,7 +96,7 @@ export function LrpProgramFields({ candidatePrograms, orderDate, value, onChange
     <View style={styles.card}>
       <Text style={styles.title}>{programTitle}</Text>
 
-      {candidatePrograms.length >= 2 ? (
+      {candidatePrograms.length >= 1 ? (
         <View style={styles.fieldBlock}>
           <Text style={styles.fieldLabel}>{t('lrp.select_program_label')}</Text>
           <View style={styles.chipRow}>

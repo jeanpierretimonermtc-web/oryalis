@@ -20,12 +20,14 @@ import { useBrands } from '@/features/brands/useBrands'
 import { BrandPill } from '@/features/brands/BrandPill'
 import { programTitleForBrand } from '@/features/brands/programNaming'
 import { OrderEditModal } from '@/features/orders/OrderEditModal'
+import { OrderProductLinesEditor } from '@/features/orders/OrderProductLinesEditor'
+import { generateOrderItemId } from '@/features/orders/orderItemService'
 import { DateInput } from '@/shared/components/ui/DateInput'
 import { formatDate } from '@/shared/lib/dateFormat'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import type { ThemeColors } from '@/shared/theme/colors'
 import { fonts } from '@/shared/theme/fonts'
-import type { RecurringProgram, RecurringProgramOccurrence, OrderListItem, RecurringRenewalMode } from '@/shared/lib/types'
+import type { RecurringProgram, RecurringProgramOccurrence, OrderListItem, RecurringRenewalMode, OrderProduct } from '@/shared/lib/types'
 import { BackButton } from '@/shared/components/ui/BackButton'
 
 type ProgramClient = { id: string; full_name: string }
@@ -92,6 +94,10 @@ export default function RecurringProgramScreen() {
   const [notesDraft, setNotesDraft] = useState('')
   const [savingLoyalty, setSavingLoyalty] = useState(false)
   const [loyaltySaved, setLoyaltySaved] = useState(false)
+  const [renewalLines, setRenewalLines] = useState<OrderProduct[]>([])
+  const [savingRenewalLines, setSavingRenewalLines] = useState(false)
+  const [renewalLinesSaved, setRenewalLinesSaved] = useState(false)
+  const [renewalLinesError, setRenewalLinesError] = useState(false)
   // PROGRAM-DELETE-1 — suppression définitive, toujours confirmée (erreur de saisie ou test).
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteWithOrders, setDeleteWithOrders] = useState(false)
@@ -116,6 +122,7 @@ export default function RecurringProgramScreen() {
       setProgram(p)
       setLoyaltyDraft(p.loyalty_percent != null ? String(p.loyalty_percent) : '')
       setNotesDraft(p.notes ?? '')
+      setRenewalLines((p.renewal_products ?? []).map(line => ({ ...line, id: line.id ?? generateOrderItemId() })))
       const [clientRes, ordersRes, occurrencesRes] = await Promise.all([
         supabase.from('clients').select('id, full_name').eq('id', p.client_id).single(),
         getOrdersByRecurringProgram(p.id),
@@ -207,6 +214,25 @@ export default function RecurringProgramScreen() {
       setRenewalError(t('recurring_program.renewal_error'))
     } finally {
       setSavingRenewal(false)
+    }
+  }
+
+  async function saveRenewalLines() {
+    if (!program) return
+    setSavingRenewalLines(true)
+    setRenewalLinesError(false)
+    try {
+      const lines = renewalLines
+        .filter(line => line.name.trim())
+        .map(({ id: _id, returnedQty: _returned, ...line }) => ({ ...line, name: line.name.trim(), qty: Math.max(1, line.qty) }))
+      const updated = await updateProgram(program.id, { renewal_products: lines.length > 0 ? lines : null })
+      setProgram(updated)
+      setRenewalLinesSaved(true)
+    } catch (e) {
+      console.error('[program.renewalProducts]', e)
+      setRenewalLinesError(true)
+    } finally {
+      setSavingRenewalLines(false)
     }
   }
 
@@ -527,6 +553,20 @@ export default function RecurringProgramScreen() {
                     {savingLoyalty ? <ActivityIndicator size="small" color={colors.text} /> : <Text style={styles.actionBtnText}>{t('common.save')}</Text>}
                   </TouchableOpacity>
                   {loyaltySaved ? <Text style={styles.reactivationOptionHint}>✓ {t('recurring_program.saved')}</Text> : null}
+                </View>
+              </View>
+
+              {/* Commande type des échéances suivantes (ex. 1er mois avec test, puis prix normal). */}
+              <View style={styles.renewalBlock}>
+                <Text style={styles.renewalTitle}>{t('recurring_program.renewal_products_title')}</Text>
+                <Text style={styles.reactivationOptionHint}>{t('recurring_program.renewal_products_hint')}</Text>
+                <OrderProductLinesEditor lines={renewalLines} onChange={lines => { setRenewalLines(lines); setRenewalLinesSaved(false) }} />
+                <View style={styles.loyaltyRow}>
+                  <TouchableOpacity style={styles.actionBtn} onPress={saveRenewalLines} disabled={savingRenewalLines} activeOpacity={0.75}>
+                    {savingRenewalLines ? <ActivityIndicator size="small" color={colors.text} /> : <Text style={styles.actionBtnText}>{t('common.save')}</Text>}
+                  </TouchableOpacity>
+                  {renewalLinesSaved ? <Text style={styles.reactivationOptionHint}>✓ {t('recurring_program.saved')}</Text> : null}
+                  {renewalLinesError ? <Text style={[styles.reactivationOptionHint, { color: colors.danger }]}>{t('common.error')}</Text> : null}
                 </View>
               </View>
 

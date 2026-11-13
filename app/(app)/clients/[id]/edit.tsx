@@ -16,16 +16,17 @@ import type { ThemeColors } from '@/shared/theme/colors'
 import { fonts } from '@/shared/theme/fonts'
 import { PIPELINE_STAGES } from '@/shared/lib/types'
 import type { NetworkPotential, ContactRole, PipelineStage } from '@/shared/lib/types'
-import { computeRelationshipHealth } from '@/features/clients/relationshipHealth'
+import { computeRelationshipHealth, relationshipHealthLabel } from '@/features/clients/relationshipHealth'
 import { deriveLastName } from '@/shared/lib/clientName'
 import { formatDate } from '@/shared/lib/dateFormat'
 import { fetchProgramsForClient } from '@/features/clients/recurringProgramService'
 import { useSponsorGraph } from '@/features/network/useNetwork'
-import { useClientBrands } from '@/features/brands/useBrands'
+import { useBrands, useClientBrands } from '@/features/brands/useBrands'
 import { downlineIds, NETWORK_ROLES } from '@/features/network/networkService'
 import { ContactPickerModal } from '@/features/network/ContactPickerModal'
 import { brandRoleLabel, brandRoleLevel, BRAND_ROLES, BRAND_STATUSES } from '@/features/brands/brandRoleLabels'
-import { updateClientBrandNetwork } from '@/features/brands/brandService'
+import { linkClientBrandWithRole, updateClientBrandNetwork } from '@/features/brands/brandService'
+import type { ClientBrandWithBrand } from '@/features/brands/brandService'
 import { BrandAvatar } from '@/features/brands/BrandPill'
 import type { BrandNetworkRole } from '@/shared/lib/types'
 import { TIMEZONE_OPTIONS, timeZoneCity, timeZoneOffsetMinutes, formatUtcOffset } from '@/features/clients/timezones'
@@ -63,6 +64,8 @@ function SectionCard({ icon, titleKey, children }: { icon: string; titleKey: str
     </View>
   )
 }
+
+type StatusRow = { id: string; brand: ClientBrandWithBrand['brand']; link: ClientBrandWithBrand | null; network_role: BrandNetworkRole | null }
 
 export default function EditClientScreen() {
   const { t, i18n } = useTranslation()
@@ -113,13 +116,28 @@ export default function EditClientScreen() {
   const [sponsorPickerOpen, setSponsorPickerOpen] = useState(false)
   const showSponsor = isModuleActive('downline')
   const { links: brandLinks } = useClientBrands(id)
+  const { brands: allBrands } = useBrands()
+  // Toutes les marques du praticien, rattachées ou non : chaque contact propose les mêmes choix.
+  // Choisir un statut dans une marque non rattachée y rattache le contact à l'enregistrement.
+  const statusRows = useMemo<StatusRow[]>(() => {
+    const byBrand = new Map<string, StatusRow>()
+    for (const b of allBrands) byBrand.set(b.id, { id: `brand:${b.id}`, brand: b, link: null, network_role: null })
+    for (const l of brandLinks) byBrand.set(l.brand_id, { id: l.id, brand: l.brand, link: l, network_role: l.network_role })
+    return [...byBrand.values()].sort((a, b) => a.brand.name.localeCompare(b.brand.name))
+  }, [allBrands, brandLinks])
   const [brandRoleDraft, setBrandRoleDraft] = useState<Record<string, BrandNetworkRole>>({})
-  const brandRoleOf = (l: { id: string; network_role: BrandNetworkRole }) => brandRoleDraft[l.id] ?? l.network_role
+  const brandRoleOf = (l: { id: string; network_role: BrandNetworkRole | null }) => brandRoleDraft[l.id] ?? l.network_role
+  const rowLevel = (role: BrandNetworkRole | null) => (role ? brandRoleLevel(role) : 0)
   const currentStatus: StatusChoice = pipelineStage === 'distributor' && contactRole.includes('leader') ? 'leader' : pipelineStage
   // BRAND-PROSPECT-1 — mode une marque : une seule ligne de statut (celle de la marque) ;
   // multimarque : une ligne par marque, le statut général est le plus avancé.
-  const singleBrandRow = businessProfile.activity_type !== 'multi' && brandLinks.length === 1 ? brandLinks[0] : null
-  const bestBrandLevel = brandLinks.reduce((m, l) => Math.max(m, brandRoleLevel(brandRoleOf(l))), 0)
+  const singleBrandRow = businessProfile.activity_type !== 'multi' && statusRows.length === 1 ? statusRows[0] : null
+  const bestBrandLevel = statusRows.reduce((m, l) => Math.max(m, rowLevel(brandRoleOf(l))), 0)
+  // Une seule marque, pas encore rattachée : le statut général tient lieu de statut de marque.
+  const singleRowRole: BrandNetworkRole | null = singleBrandRow
+    ? brandRoleOf(singleBrandRow) ?? (currentStatus === 'leader' ? 'leader' : currentStatus === 'distributor' ? 'partner' : currentStatus === 'customer' ? 'customer' : PROSPECT_STEPS.includes(currentStatus as PipelineStage) ? 'prospect' : null)
+    : null
+  const firstLinkedRow = statusRows.find(r => r.link) ?? null
   // Le rôle découle du statut (même règle que reconcile_contact_status en base).
   function chooseStatus(choice: StatusChoice) {
     if (choice === 'lost') { setPipelineStage('lost'); return }
@@ -131,7 +149,7 @@ export default function EditClientScreen() {
   function chooseBrandRole(linkId: string, role: BrandNetworkRole, prospectStep?: PipelineStage) {
     const next = { ...brandRoleDraft, [linkId]: role }
     setBrandRoleDraft(next)
-    const best = brandLinks.reduce((m, l) => Math.max(m, brandRoleLevel(next[l.id] ?? l.network_role)), 0)
+    const best = statusRows.reduce((m, l) => Math.max(m, rowLevel(next[l.id] ?? l.network_role)), 0)
     if (pipelineStage === 'lost' && !prospectStep) return
     if (best === 4) chooseStatus('leader')
     else if (best === 3) chooseStatus('distributor')
@@ -210,9 +228,11 @@ export default function EditClientScreen() {
       const oldContactRoles  = [...(client?.contact_role ?? [])].sort().join(',')
       const newContactRoles  = [...contactRole].sort().join(',')
 
-      for (const l of brandLinks) {
-        const role = brandRoleDraft[l.id]
-        if (role && role !== l.network_role) await updateClientBrandNetwork(l.id, { network_role: role })
+      for (const row of statusRows) {
+        const role = brandRoleDraft[row.id]
+        if (!role || role === row.network_role) continue
+        if (row.link) await updateClientBrandNetwork(row.link.id, { network_role: role })
+        else if (session) await linkClientBrandWithRole(session.user.id, id, row.brand.id, role)
       }
 
       await updateClient(id, {
@@ -383,7 +403,7 @@ export default function EditClientScreen() {
               <View style={styles.fieldGroup}>
                 <Text style={styles.fieldLabel}>{t('clients.computed_health_label')}</Text>
                 <View style={[styles.healthPill, { backgroundColor: hc.bg }]}>
-                  <Text style={[styles.healthPillText, { color: hc.text }]}>{t(`relationship_health.${health.tier}`)}</Text>
+                  <Text style={[styles.healthPillText, { color: hc.text }]}>{relationshipHealthLabel(health, t)}</Text>
                 </View>
               </View>
             )
@@ -420,7 +440,7 @@ export default function EditClientScreen() {
                 <Text style={styles.statusGroupLabel}>{t('clients.status_prospect_group')}</Text>
                 <View style={styles.chipRow}>
                   {PROSPECT_STEPS.map(step => {
-                    const active = pipelineStage === step && brandRoleOf(singleBrandRow) === 'prospect'
+                    const active = pipelineStage === step && singleRowRole === 'prospect'
                     return (
                       <TouchableOpacity key={step} style={[styles.smallChip, active && styles.smallChipActive]} onPress={() => chooseBrandRole(singleBrandRow.id, 'prospect', step)} activeOpacity={0.7}>
                         <Text style={[styles.smallChipText, active && styles.smallChipTextActive]}>{getPipelineStageLabel(step)}</Text>
@@ -430,19 +450,19 @@ export default function EditClientScreen() {
                 </View>
                 <View style={styles.chipRow}>
                   {BRAND_ROLES.map(role => {
-                    const active = pipelineStage !== 'lost' && brandRoleOf(singleBrandRow) === role
+                    const active = pipelineStage !== 'lost' && singleRowRole === role
                     return (
                       <TouchableOpacity key={role} style={[styles.smallChip, active && styles.smallChipActive]} onPress={() => chooseBrandRole(singleBrandRow.id, role)} activeOpacity={0.7}>
                         <Text style={[styles.smallChipText, active && styles.smallChipTextActive]}>{brandRoleLabel(singleBrandRow.brand, role, getRoleLabel)}</Text>
                       </TouchableOpacity>
                     )
                   })}
-                  <TouchableOpacity style={[styles.smallChip, pipelineStage === 'lost' && styles.smallChipActive]} onPress={() => pipelineStage === 'lost' ? chooseBrandRole(singleBrandRow.id, brandRoleOf(singleBrandRow), PROSPECT_STEPS[0]) : chooseStatus('lost')} activeOpacity={0.7}>
+                  <TouchableOpacity style={[styles.smallChip, pipelineStage === 'lost' && styles.smallChipActive]} onPress={() => pipelineStage === 'lost' ? chooseBrandRole(singleBrandRow.id, singleRowRole ?? 'prospect', PROSPECT_STEPS[0]) : chooseStatus('lost')} activeOpacity={0.7}>
                     <Text style={[styles.smallChipText, pipelineStage === 'lost' && styles.smallChipTextActive]}>{getPipelineStageLabel('lost')}</Text>
                   </TouchableOpacity>
                 </View>
               </>
-            ) : brandLinks.length > 0 ? (
+            ) : statusRows.length > 0 ? (
               // Multimarque : étapes de prospect seulement si le contact n'est client nulle part.
               <>
                 {bestBrandLevel <= 1 ? (
@@ -457,7 +477,7 @@ export default function EditClientScreen() {
                     </View>
                   </>
                 ) : null}
-                {brandLinks.map(l => (
+                {statusRows.map(l => (
                   <View key={l.id} style={styles.brandStatusRow}>
                     <View style={styles.brandStatusName}>
                       <BrandAvatar brand={l.brand} size={20} />
@@ -476,7 +496,7 @@ export default function EditClientScreen() {
                   </View>
                 ))}
                 <View style={styles.chipRow}>
-                  <TouchableOpacity style={[styles.smallChip, pipelineStage === 'lost' && styles.smallChipActive]} onPress={() => pipelineStage === 'lost' ? chooseBrandRole(brandLinks[0].id, brandRoleOf(brandLinks[0]), PROSPECT_STEPS[0]) : chooseStatus('lost')} activeOpacity={0.7}>
+                  <TouchableOpacity style={[styles.smallChip, pipelineStage === 'lost' && styles.smallChipActive]} onPress={() => pipelineStage !== 'lost' ? chooseStatus('lost') : firstLinkedRow ? chooseBrandRole(firstLinkedRow.id, brandRoleOf(firstLinkedRow) ?? 'prospect', PROSPECT_STEPS[0]) : chooseStatus(PROSPECT_STEPS[0])} activeOpacity={0.7}>
                     <Text style={[styles.smallChipText, pipelineStage === 'lost' && styles.smallChipTextActive]}>{getPipelineStageLabel('lost')}</Text>
                   </TouchableOpacity>
                 </View>
@@ -503,7 +523,7 @@ export default function EditClientScreen() {
                 </View>
               </>
             )}
-            {brandLinks.length > 1 || (brandLinks.length === 1 && !singleBrandRow) ? <Text style={styles.sponsorHint}>{t('clients.status_brand_rows_hint')}</Text> : null}
+            {statusRows.length > 1 ? <Text style={styles.sponsorHint}>{t('clients.status_brand_rows_hint')}</Text> : null}
           </View>
           {/* BRAND-NETWORK-1 — avec des marques, parrain et rôle se règlent marque par marque. */}
           {showSponsor && brandLinks.length > 0 ? (

@@ -4,7 +4,7 @@
 import { supabase } from '@/shared/lib/supabase'
 import i18n from '@/shared/i18n'
 import type { OrderListItem, RecurringProgram, RecurringProgramOccurrence } from '@/shared/lib/types'
-import { createOrder, deleteOrder, getOrdersByRecurringProgram, updateOrderRecurringProgram } from '@/features/orders/orderService'
+import { createOrder, deleteOrder, getOrdersByRecurringProgram, updateOrderRecurringProgram, computeOrderProductName, computeOrderProductsTotal } from '@/features/orders/orderService'
 import { fetchOrderItems, hybridLinesFromItems } from '@/features/orders/orderItemService'
 import { ensureOccurrenceAt, confirmOccurrence } from './recurringOccurrenceService'
 import { isProgramEligibleForNextOccurrence } from './recurringProgramService'
@@ -32,12 +32,30 @@ function pickTemplateOrder(orders: OrderListItem[]): OrderListItem | null {
     .sort((a, b) => b.order_date.localeCompare(a.order_date))[0] ?? null
 }
 
-// Recopie la dernière commande sur l'échéance donnée, sauf si une commande y est déjà rattachée
-// (reprise après un échec partiel : jamais de doublon).
+// Recopie la commande type du programme, ou à défaut la dernière commande, sur l'échéance donnée,
+// sauf si une commande y est déjà rattachée (reprise après un échec partiel : jamais de doublon).
 async function copyOrderForOccurrence(userId: string, program: RecurringProgram, occurrence: RecurringProgramOccurrence): Promise<void> {
   const orders = await getOrdersByRecurringProgram(program.id)
   if (orders.some(o => o.recurring_occurrence_id === occurrence.id)) return
   const template = pickTemplateOrder(orders)
+
+  const renewalProducts = (program.renewal_products ?? []).filter(line => line.name?.trim())
+  if (renewalProducts.length > 0) {
+    const products = renewalProducts.map(line => ({ product_id: line.product_id, name: line.name, qty: Math.max(1, line.qty), price: line.price }))
+    const result = await createOrder(userId, {
+      client_id: program.client_id,
+      product_name: computeOrderProductName(products),
+      amount: computeOrderProductsTotal(products),
+      order_date: occurrence.scheduled_date,
+      is_lrp: true,
+      products,
+      order_type: template?.order_type ?? 'customer',
+      status: 'ordered',
+      auto_renewal: true,
+    })
+    await updateOrderRecurringProgram(result.order.id, program.id, occurrence.id, occurrence.scheduled_date)
+    return
+  }
   if (!template) return
 
   const items = await fetchOrderItems(template.id)

@@ -328,6 +328,11 @@ Ajouts du 2026-11-06 (exécutés en prod) :
   réponse du client (`due_date` = date de rappel, J+3 par défaut). L'échange lié est écrit dès l'envoi
   (`completion_result = 'sent'`), puis complété avec la réponse (`features/followups/FollowupActionFlow.tsx`).
 
+Ajouts du 2026-11-13 (exécutés en prod) :
+- `20261113_recurring_renewal_products.sql` — `recurring_programs.renewal_products` (jsonb, liste de lignes) :
+  commande type des échéances suivantes. Le renouvellement automatique l'utilise à la place de la dernière
+  commande, et une commande rattachée à l'abonnement est préremplie avec. NULL = comportement historique.
+
 Source de vérité TypeScript des rendez-vous : `features/appointments/appointmentTypes.ts`.
 Ne pas se fier à d'anciennes colonnes type `appointment_number`, `appointment_date`, `themes_discussed`,
 `solutions_proposed`, `recap_sent`, `next_appointment_date`, `native_event_id` : elles n'existent plus

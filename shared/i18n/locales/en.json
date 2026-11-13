@@ -836,9 +836,10 @@
   },
   "relationship_health": {
     "up_to_date": "Up to date",
-    "to_follow_up": "To follow up",
+    "to_follow_up": "No next step",
     "overdue": "Overdue",
-    "dormant": "Dormant"
+    "dormant": "Dormant",
+    "to_follow_up_days": "No next step · {{days}} d"
   },
   "prospect_temperatures": {
     "cold": "Cold",
@@ -931,7 +932,10 @@
       "product_name": "Product / description",
       "is_lrp": "LRP order",
       "order_type": "Order type",
-      "notes": "Notes (optional)"
+      "notes": "Notes (optional)",
+      "products": "Products",
+      "product_name_free": "Or free description",
+      "product_name_placeholder": "Starter kit, gift box…"
     },
     "order_types": {
       "customer": "Customer order",
@@ -984,7 +988,11 @@
     "followup_days_label": "D+",
     "followups_confirm": "Confirm",
     "header_eyebrow": "My sales",
-    "header_subtitle": "All your orders for the month, returns deducted."
+    "header_subtitle": "All your orders for the month, returns deducted.",
+    "line_qty": "Quantity",
+    "line_price": "Unit price",
+    "renewal_different": "Following months have a different amount",
+    "renewal_different_hint": "Order used at each following renewal (e.g. without the first month’s test). Editable later on the subscription page."
   },
   "followups": {
     "title": "Follow-ups",
@@ -2205,7 +2213,9 @@
     "delete_with_orders_one": "Also delete this subscription’s order (with its PV and follow-ups)",
     "delete_with_orders_other": "Also delete this subscription’s {{count}} orders (with their PV and follow-ups)",
     "delete_confirm_btn": "Delete permanently",
-    "delete_error": "Could not delete this subscription."
+    "delete_error": "Could not delete this subscription.",
+    "renewal_products_title": "Order for following renewals",
+    "renewal_products_hint": "Products and prices used at each renewal, for example without the first month’s test. Empty: the last order is copied."
   },
   "lrp": {
     "program_title": "{{name}} program",

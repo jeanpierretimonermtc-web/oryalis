@@ -75,7 +75,7 @@ import { getRoleColors, getPrimaryRole } from '@/shared/theme/roleColors'
 import { gravatarUrl } from '@/shared/lib/gravatar'
 import { fonts } from '@/shared/theme/fonts'
 import { formatDate, formatTime, isoToLocalParts } from '@/shared/lib/dateFormat'
-import { computeRelationshipHealth } from '@/features/clients/relationshipHealth'
+import { computeRelationshipHealth, relationshipHealthLabel } from '@/features/clients/relationshipHealth'
 import { PIPELINE_STAGES } from '@/shared/lib/types'
 import { BackButton } from '@/shared/components/ui/BackButton'
 import { useStackBack } from '@/shared/lib/useStackBack'
@@ -1247,7 +1247,7 @@ export default function ClientDetailScreen() {
                   {health.tier !== 'up_to_date' ? (
                     <View style={[styles.heroPill, { backgroundColor: sc.bg }]}>
                       <Text style={[styles.heroPillText, { color: sc.text }]}>
-                        {t(`relationship_health.${health.tier}`).toUpperCase()}
+                        {relationshipHealthLabel(health, t).toUpperCase()}
                       </Text>
                     </View>
                   ) : null}

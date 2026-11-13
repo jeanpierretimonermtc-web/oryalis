@@ -19,7 +19,7 @@ import { gravatarUrl } from '@/shared/lib/gravatar'
 import { fonts } from '@/shared/theme/fonts'
 import type { ClientListItem, ContactRole, PipelineStage } from '@/shared/lib/types'
 import { PIPELINE_STAGES } from '@/shared/lib/types'
-import { computeRelationshipHealth, type RelationshipHealthInput } from '@/features/clients/relationshipHealth'
+import { computeRelationshipHealth, relationshipHealthLabel, type RelationshipHealthInput } from '@/features/clients/relationshipHealth'
 import { URGENCY_WINDOWS, isInUrgencyWindow, clientHasActionInWindow, type UrgencyWindow } from '@/features/clients/actionWindows'
 import { findDuplicates, type DuplicateReason } from '@/features/clients/duplicates'
 import { ContactsExamplePreview } from '@/features/clients/ContactsExamplePreview'
@@ -236,7 +236,8 @@ function HealthPill({ health }: { health: RelationshipHealthInput }) {
   const { t } = useTranslation()
   const { colors, statusColors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const { tier } = computeRelationshipHealth(health)
+  const computed = computeRelationshipHealth(health)
+  const { tier } = computed
   // DESIGN-A — l'état du suivi ne s'affiche que s'il appelle une attention (en retard, à
   // relancer, dormant) : "À jour" n'a pas besoin de badge, et son vert se confondait avec la
   // couleur du rôle Client juste à côté.
@@ -244,7 +245,7 @@ function HealthPill({ health }: { health: RelationshipHealthInput }) {
   const sc = statusColors[tier] ?? { bg: colors.surfaceContainerHighest, text: colors.textTertiary }
   return (
     <View style={[styles.pill, { backgroundColor: sc.bg }]}>
-      <Text style={[styles.pillText, { color: sc.text }]}>{t(`relationship_health.${tier}`)}</Text>
+      <Text style={[styles.pillText, { color: sc.text }]}>{relationshipHealthLabel(computed, t)}</Text>
     </View>
   )
 }

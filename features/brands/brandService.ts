@@ -124,6 +124,17 @@ export async function addClientBrand(userId: string, clientId: string, brandId: 
   if (error && error.code !== '23505') throw error
 }
 
+// Rattache le contact à la marque avec un statut choisi (le lien peut déjà exister).
+export async function linkClientBrandWithRole(userId: string, clientId: string, brandId: string, role: BrandNetworkRole): Promise<void> {
+  await addClientBrand(userId, clientId, brandId)
+  const { error } = await supabase
+    .from('client_brands')
+    .update({ network_role: role, updated_at: new Date().toISOString() })
+    .eq('client_id', clientId)
+    .eq('brand_id', brandId)
+  if (error) throw error
+}
+
 export async function removeClientBrand(id: string): Promise<void> {
   const { error } = await supabase.from('client_brands').delete().eq('id', id)
   if (error) throw error
