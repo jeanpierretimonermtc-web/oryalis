@@ -64,6 +64,7 @@ import { buildClientSummaryTemplate } from '@/features/messages/templates'
 import { formatOrdersForClientSummary } from '@/features/orders/orderSummary'
 import { fetchUpcomingAppointmentsForClient } from '@/features/appointments/appointmentOutcomeService'
 import { LineIcon } from '@/shared/components/ui/LineIcon'
+import { summarizeStoredOutcome } from '@/features/appointments/outcomeAnswers'
 import {
   Calendar, FileText, Bell, Leaf, ShoppingCart, MessageCircle, Users, Globe, Hourglass,
   Star, Lock, Phone, Mail, Cake, Briefcase, Baby, Link as LinkIcon, CalendarCheck, MapPin,
@@ -118,6 +119,11 @@ interface TimelineEntry {
   preview?: string
   // Changement de statut (rôle / étape) : regroupé pour ne garder que l'état final.
   isStatus?: boolean
+  // Canal de l'échange (logo dans la pastille de la frise).
+  channel?: string | null
+  // RDV : phrase de bilan et textes du compte-rendu (dépliables).
+  summary?: string | null
+  reportId?: string
   onPress: () => void
 }
 
@@ -481,6 +487,10 @@ export default function ClientDetailScreen() {
   const [noteSaving, setNoteSaving]                 = useState(false)
   const [noteDeleteConfirmId, setNoteDeleteConfirmId] = useState<string | null>(null)
   const [apptNoteTags, setApptNoteTags] = useState<Record<string, string[]>>({})
+  const [apptNoteTexts, setApptNoteTexts] = useState<Record<string, Record<string, string>>>({})
+  const [apptSummaries, setApptSummaries] = useState<Record<string, string>>({})
+  const [openReports, setOpenReports] = useState<Set<string>>(new Set())
+  const [showSystemEvents, setShowSystemEvents] = useState(false)
   // Décision #7 "Protéger les données sensibles" : masqué par défaut, jamais révélé
   // automatiquement — remis à zéro à chaque montage de l'écran (pas de persistance).
   const [expectationsEditing, setExpectationsEditing] = useState(false)
@@ -544,8 +554,14 @@ export default function ClientDetailScreen() {
       .then(({ data }) => {
         if (cancelled || !data) return
         const tags: Record<string, string[]> = {}
+        const texts: Record<string, Record<string, string>> = {}
         for (const row of data) {
           const keys: string[] = []
+          texts[row.appointment_id] = {}
+          for (const k of ['client_notes', 'products_discussed', 'needs_identified', 'objections', 'internal_notes'] as const) {
+            const v = (row as any)[k]
+            if (typeof v === 'string' && v.trim()) texts[row.appointment_id][k] = v.trim()
+          }
           if (row.client_notes)       keys.push('client_notes')
           if (row.products_discussed) keys.push('products_discussed')
           if (row.needs_identified)   keys.push('needs_identified')
@@ -554,8 +570,24 @@ export default function ClientDetailScreen() {
           if (keys.length > 0) tags[row.appointment_id] = keys
         }
         setApptNoteTags(tags)
+        setApptNoteTexts(texts)
+      })
+    // Bilan des RDV clôturés (phrase « Pierre a acheté… »).
+    supabase
+      .from('appointment_business_context')
+      .select('*')
+      .in('appointment_id', apptIds)
+      .then(({ data }) => {
+        if (cancelled || !data) return
+        const sums: Record<string, string> = {}
+        for (const row of data as any[]) {
+          const sentence = summarizeStoredOutcome(t, client?.first_name || client?.full_name?.split(' ')[0] || '', row)
+          if (sentence) sums[row.appointment_id] = sentence
+        }
+        setApptSummaries(sums)
       })
     return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apptIdsKey])
 
   if (loading || !client) {
@@ -678,6 +710,12 @@ export default function ClientDetailScreen() {
     if (matches.length === 0) return getRoleLabel(role as any)
     return matches.map(l => `${brandRoleLabel(l.brand, l.network_role, getRoleLabel)}${showBrandName ? ` · ${l.brand.name}` : ''}`).join(', ')
   }
+  // Échange lié à une relance faite (source_followup_id) : fusionné dans la ligne de la relance.
+  const doneFollowupIds = new Set(followups.filter(f => f.done).map(f => f.id))
+  const exchangeByFollowup: Record<string, typeof interactions[number]> = {}
+  for (const item of interactions) {
+    if (item.source_followup_id && doneFollowupIds.has(item.source_followup_id)) exchangeByFollowup[item.source_followup_id] = item
+  }
   const timelineEntries: TimelineEntry[] = [
     ...appointments.filter(appt => appt.status !== 'scheduled' && appt.status !== 'rescheduled' ? true : isPast(appt.start_at)).map(appt => ({
       id: `rdv-${appt.id}`,
@@ -687,6 +725,8 @@ export default function ClientDetailScreen() {
       kind: 'rdv' as const,
       statusCategory: (appt.status === 'completed' ? 'done' : appt.status === 'cancelled' || appt.status === 'no_show' ? 'cancelled' : 'pending') as 'done' | 'pending' | 'cancelled',
       noteTags: apptNoteTags[appt.id],
+      summary: apptSummaries[appt.id] ?? null,
+      reportId: apptNoteTexts[appt.id] && Object.keys(apptNoteTexts[appt.id]).length > 0 ? appt.id : undefined,
       onPress: () => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any),
     })),
     ...notes.map(note => ({
@@ -696,19 +736,28 @@ export default function ClientDetailScreen() {
       kind: 'note' as const,
       onPress: () => {},
     })),
-    ...followups.filter(f => f.done).map(f => ({
+    ...followups.filter(f => f.done).map(f => {
+      const exchange = exchangeByFollowup[f.id]
+      return {
       id: `relance-${f.id}`,
-      date: f.updated_at ?? f.due_date,
+      date: exchange?.completed_at ?? f.updated_at ?? f.due_date,
       title: f.title ?? f.content ?? t('followups.title'),
-      // Relance faite : date de réalisation visible (c'est elle qui compte comme "dernier contact"
-      // dans la Synthèse), la ligne restant classée à son échéance.
-      sub: t('followups.done'),
+      // Relance faite : avec son échange quand il existe (canal, résultat, réponse) — une seule
+      // ligne au lieu de deux.
+      sub: exchange
+        ? (exchange.completion_result
+          ? `${t(`interaction_types.${exchange.interaction_type}`)} · ${t(`interaction_outcomes.${exchange.completion_result}`)}`
+          : t(`interaction_types.${exchange.interaction_type}`))
+        : t('followups.done'),
+      preview: exchange ? (exchange.notes_brutes || exchange.summary || undefined) : undefined,
+      channel: exchange?.interaction_type ?? f.action_type ?? null,
       kind: 'relance' as const,
       statusCategory: (f.done ? 'done' : 'pending') as 'done' | 'pending',
       // NAV-FOCUS-1 — chaque ligne d'Activité représente une relance précise (f.id déjà
       // disponible), jamais une simple ouverture générique de la liste.
       onPress: () => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`),
-    })),
+    }
+    }),
     ...recommendations.filter(r => isPast(r.recommendation_date ?? r.created_at)).map(r => ({
       id: `reco-${r.id}`,
       date: r.recommendation_date ?? r.created_at,
@@ -731,7 +780,8 @@ export default function ClientDetailScreen() {
       kind: 'commande' as const,
       onPress: () => router.push(`/(app)/clients/${id}/orders`),
     })),
-    ...interactions.filter(item => !!item.completed_at || isPast(item.scheduled_at ?? item.created_at)).map(item => ({
+    ...interactions.filter(item => !(item.source_followup_id && doneFollowupIds.has(item.source_followup_id)))
+      .filter(item => !!item.completed_at || isPast(item.scheduled_at ?? item.created_at)).map(item => ({
       id: `interaction-${item.id}`,
       date: item.completed_at ?? item.scheduled_at ?? item.created_at,
       title: item.subject ?? t(`interaction_types.${item.interaction_type}`),
@@ -741,6 +791,7 @@ export default function ClientDetailScreen() {
         ? `${t(`interaction_types.${item.interaction_type}`)} · ${t(`interaction_outcomes.${item.completion_result}`)}`
         : t(`interaction_types.${item.interaction_type}`),
       preview: item.completed_at && item.notes_brutes ? item.notes_brutes : undefined,
+      channel: item.interaction_type,
       kind: 'interaction' as const,
       statusCategory: (item.completed_at ? 'done' : 'pending') as 'done' | 'pending',
       // NAV-FOCUS-1 — chaque ligne d'Activité représente une interaction précise (item.id
@@ -799,7 +850,9 @@ export default function ClientDetailScreen() {
   const timelineAvailableKinds = Array.from(new Set(timelineEntries.map(e => e.kind))) as TimelineKind[]
   const timelineAvailableMonths = Array.from(new Set(timelineEntries.map(e => e.date.slice(0, 7)))).sort((a, b) => b.localeCompare(a))
 
+  const systemEventsCount = timelineEntries.filter(e => e.kind === 'changement').length
   const filteredTimelineEntries = timelineEntries.filter(e => {
+    if (e.kind === 'changement' && !showSystemEvents && timelineKindFilter !== 'changement') return false
     if (timelineKindFilter !== 'all' && e.kind !== timelineKindFilter) return false
     if (timelineStatusFilter !== 'all' && e.statusCategory !== timelineStatusFilter) return false
     if (timelinePeriodFilter && e.date.slice(0, 7) !== timelinePeriodFilter) return false
@@ -2192,14 +2245,28 @@ export default function ClientDetailScreen() {
                 <Text style={styles.noteComposerHint}>{t('clients.history_note_hint')}</Text>
 
                 {/* ── Barre de filtres compacte ─────────────────────────── */}
+                <View style={styles.kindPillsRow}>
+                  {(['all', ...timelineAvailableKinds.filter(k => k !== 'changement')] as const).map(kind => {
+                    const active = timelineKindFilter === kind
+                    const KindPillIcon = kind === 'all' ? null : KIND_ICON[kind as TimelineKind]
+                    const tone = kind === 'all' ? null : TIMELINE_KIND_COLOR[kind as TimelineKind]
+                    return (
+                      <TouchableOpacity
+                        key={kind}
+                        style={[styles.kindPill, active && styles.kindPillActive]}
+                        onPress={() => setTimelineKindFilter(kind as any)}
+                        activeOpacity={0.75}
+                        accessibilityState={{ selected: active }}
+                      >
+                        {KindPillIcon && tone ? <KindPillIcon size={13} color={active ? colors.primary : tone.text} strokeWidth={2} /> : null}
+                        <Text style={[styles.kindPillText, active && styles.kindPillTextActive]}>
+                          {kind === 'all' ? t('clients.filter_all') : t(TIMELINE_KIND_LABEL_KEY[kind as TimelineKind])}
+                        </Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                </View>
                 <View style={styles.timelineFilterBar}>
-                  <TouchableOpacity style={styles.timelineFilterBtn} onPress={(e) => { setTimelineFilterPos({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }); setOpenTimelineFilter('type') }} activeOpacity={0.75}>
-                    <Text style={styles.timelineFilterBtnLabel}>{t('clients.timeline_filter_type')}</Text>
-                    <Text style={styles.timelineFilterBtnValue} numberOfLines={1}>
-                      {timelineKindFilter === 'all' ? t('clients.filter_all') : t(TIMELINE_KIND_LABEL_KEY[timelineKindFilter])}
-                    </Text>
-                    <Text style={styles.timelineFilterChevron}>▾</Text>
-                  </TouchableOpacity>
                   {timelineAvailableMonths.length > 0 && (
                     <TouchableOpacity style={styles.timelineFilterBtn} onPress={(e) => { setTimelineFilterPos({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }); setOpenTimelineFilter('period') }} activeOpacity={0.75}>
                       <Text style={styles.timelineFilterBtnLabel}>{t('clients.timeline_filter_period')}</Text>
@@ -2209,6 +2276,11 @@ export default function ClientDetailScreen() {
                       <Text style={styles.timelineFilterChevron}>▾</Text>
                     </TouchableOpacity>
                   )}
+                  {systemEventsCount > 0 ? (
+                    <TouchableOpacity style={[styles.timelineFilterBtn, styles.changesToggleBtn, showSystemEvents && styles.kindPillActive]} onPress={() => setShowSystemEvents(v => !v)} activeOpacity={0.75}>
+                      <Text style={[styles.timelineFilterBtnValue, styles.changesToggleText]} numberOfLines={1}>{t(showSystemEvents ? 'clients.timeline_hide_changes' : 'clients.timeline_show_changes', { count: systemEventsCount })}</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {(timelineKindFilter !== 'all' || timelineStatusFilter !== 'all' || timelinePeriodFilter !== null) && (
                     <TouchableOpacity
                       style={styles.timelineFilterResetBtn}
@@ -2270,19 +2342,35 @@ export default function ClientDetailScreen() {
                             {entry.preview ? (
                               <Text style={styles.timelinePreview} numberOfLines={2}>{entry.preview}</Text>
                             ) : null}
-                            {entry.noteTags && entry.noteTags.length > 0 && (
-                              <View style={styles.timelineNoteTagsRow}>
-                                {entry.noteTags.map(tag => {
-                                  const TagIcon = NOTE_TAG_META[tag].icon
+                            {entry.summary ? <Text style={styles.timelineSummary}>📝 {entry.summary}</Text> : null}
+                            {entry.reportId ? (
+                              <TouchableOpacity
+                                onPress={() => setOpenReports(prev => { const next = new Set(prev); if (next.has(entry.reportId!)) next.delete(entry.reportId!); else next.add(entry.reportId!); return next })}
+                                hitSlop={{ top: 6, bottom: 6, left: 4, right: 8 }}
+                                activeOpacity={0.7}
+                              >
+                                <Text style={styles.timelineReportToggle}>
+                                  {openReports.has(entry.reportId) ? `${t('clients.timeline_report_hide')} ▴` : `${t('clients.timeline_report_show')} ▾`}
+                                </Text>
+                              </TouchableOpacity>
+                            ) : null}
+                            {entry.reportId && openReports.has(entry.reportId) ? (
+                              <View style={styles.timelineReportBox}>
+                                {Object.entries(apptNoteTexts[entry.reportId] ?? {}).map(([key, text]) => {
+                                  const meta = NOTE_TAG_META[key]
+                                  const TagIcon = meta.icon
                                   return (
-                                    <View key={tag} style={styles.timelineNoteTag}>
-                                      <TagIcon size={11} color={colors.textSecondary} strokeWidth={2} />
-                                      <Text style={styles.timelineNoteTagText}>{t(NOTE_TAG_META[tag].labelKey as any)}</Text>
+                                    <View key={key} style={styles.timelineReportItem}>
+                                      <View style={styles.timelineReportLabelRow}>
+                                        <TagIcon size={12} color={colors.textSecondary} strokeWidth={2} />
+                                        <Text style={styles.timelineReportLabel}>{t(meta.labelKey as any)}</Text>
+                                      </View>
+                                      <Text style={styles.timelineReportText}>{text}</Text>
                                     </View>
                                   )
                                 })}
                               </View>
-                            )}
+                            ) : null}
                           </View>
                         )
                         return (
@@ -2293,7 +2381,11 @@ export default function ClientDetailScreen() {
                             <View style={styles.timelineRow}>
                               <View style={styles.timelineRail}>
                                 <View style={[styles.timelineDot, { backgroundColor: kindColor.bg }]}>
-                                  <KindIcon size={15} color={kindColor.text} strokeWidth={2} />
+                                  {entry.channel === 'whatsapp' ? <LineIcon name="whatsapp" size={17} color={kindColor.text} />
+                                    : entry.channel === 'call' ? <Text style={styles.timelineDotEmoji}>📞</Text>
+                                    : entry.channel === 'email' ? <Text style={styles.timelineDotEmoji}>✉️</Text>
+                                    : entry.channel === 'sms' ? <Text style={styles.timelineDotEmoji}>📱</Text>
+                                    : <KindIcon size={15} color={kindColor.text} strokeWidth={2} />}
                                 </View>
                                 {!isLast && <View style={styles.timelineLine} />}
                               </View>
@@ -2345,9 +2437,15 @@ export default function ClientDetailScreen() {
                   const check = <Check size={16} color={colors.primaryAction} strokeWidth={2.5} />
                   const items = openTimelineFilter === 'type'
                     ? [
-                        { key: 'all', label: t('clients.filter_all'), icon: timelineKindFilter === 'all' ? check : undefined, onPress: () => setTimelineKindFilter('all') },
+                        { key: 'all', label: t('clients.filter_all'), icon: <View style={styles.filterMenuIcon}>{timelineKindFilter === 'all' ? check : <View style={{ width: 16 }} />}<View style={{ width: 24 }} /></View>, onPress: () => setTimelineKindFilter('all') },
                         ...timelineAvailableKinds.map(kind => ({
-                          key: kind, label: t(TIMELINE_KIND_LABEL_KEY[kind]), icon: timelineKindFilter === kind ? check : undefined, onPress: () => setTimelineKindFilter(kind),
+                          key: kind, label: t(TIMELINE_KIND_LABEL_KEY[kind]), onPress: () => setTimelineKindFilter(kind),
+                          icon: (() => { const KindMenuIcon = KIND_ICON[kind]; return (
+                            <View style={styles.filterMenuIcon}>
+                              {timelineKindFilter === kind ? check : <View style={{ width: 16 }} />}
+                              <View style={[styles.filterMenuKindBox, { backgroundColor: TIMELINE_KIND_COLOR[kind].bg }]}><KindMenuIcon size={13} color={TIMELINE_KIND_COLOR[kind].text} strokeWidth={2} /></View>
+                            </View>
+                          ) })(),
                         })),
                       ]
                     : openTimelineFilter === 'period'
@@ -3107,6 +3205,23 @@ function makeStyles(colors: ThemeColors) {
     suiviStat:       { flexGrow: 1, flexBasis: 150, backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.border, paddingVertical: 12, paddingHorizontal: 14, gap: 2 },
     suiviStatValue:  { fontSize: 18, fontFamily: fonts.bold, color: colors.text },
     suiviStatLabel:  { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary },
+  filterMenuIcon:  { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  filterMenuKindBox: { width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+    kindPillsRow:    { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 2 },
+    kindPill:        { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    changesToggleBtn: { maxWidth: 420 },
+    changesToggleText: { flexShrink: 0 },
+    kindPillActive:  { borderColor: colors.primary, backgroundColor: colors.primaryLight },
+    kindPillText:    { fontSize: 12.5, fontFamily: fonts.medium, color: colors.textSecondary },
+    kindPillTextActive: { color: colors.primary, fontFamily: fonts.semibold },
+    timelineSummary: { fontSize: 13, fontFamily: fonts.medium, color: colors.text, marginTop: 6, lineHeight: 18 },
+    timelineReportToggle: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.primary, marginTop: 6 },
+    timelineReportBox: { marginTop: 6, gap: 8, padding: 10, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+    timelineReportItem: { gap: 2 },
+    timelineReportLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    timelineReportLabel: { fontSize: 11.5, fontFamily: fonts.bold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.3 },
+    timelineReportText: { fontSize: 13, fontFamily: fonts.body, color: colors.text, lineHeight: 18 },
+    timelineDotEmoji: { fontSize: 14 },
   suiviGroup:      { gap: 10 },
   suiviGroupTitle: { fontSize: 11, fontFamily: fonts.bold, color: colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase', paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
   suiviSection: { gap: 10, backgroundColor: colors.card, borderRadius: 18, borderWidth: 1, borderColor: colors.cardBorder, padding: 16, ...CARD_SHADOW },

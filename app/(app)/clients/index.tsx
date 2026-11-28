@@ -649,6 +649,7 @@ export default function ClientsScreen() {
   const { labels: statusLabels, getRoleLabel, getPipelineStageLabel } = useAppConfig()
   const { width } = useWindowDimensions()
   const isWide = width >= 768
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
 
   const [menuClient, setMenuClient]       = useState<ClientListItem | null>(null)
   const [menuPos, setMenuPos]             = useState({ x: 0, y: 0 })
@@ -924,18 +925,22 @@ export default function ClientsScreen() {
     duplicates: duplicateContacts.length,
   }
 
-  return (
+  // Filtres secondaires repliés sur mobile (les populations restent visibles).
+  const mobileFiltersToggle = (
+    <TouchableOpacity style={styles.mobileFiltersToggle} onPress={() => setMobileFiltersOpen(v => !v)} activeOpacity={0.75}>
+      <Text style={styles.mobileFiltersToggleText}>
+        {mobileFiltersOpen ? `${t('clients.filters_hide')} ▴` : `${t('clients.filters_show')} ▾`}
+      </Text>
+    </TouchableOpacity>
+  )
+  const headerArea = (
     <>
-      <Stack.Screen options={{ headerShown: false }} />
-      <View style={styles.container}>
-        <View style={[styles.inner, isWide && styles.innerWide]}>
-
         {/* Page header */}
-        <View style={styles.pageHeader}>
+        <View style={[styles.pageHeader, !isWide && styles.pageHeaderMobile]}>
           {/* DESIGN-A — en-tête d'écran : étiquette + grand titre + synthèse en une ligne. */}
-          <View style={styles.pageHeading}>
+          <View style={[styles.pageHeading, !isWide && styles.pageHeadingMobile]}>
             <Text style={styles.pageEyebrow}>{t('clients.header_eyebrow')}</Text>
-            <Text style={styles.pageTitle}>{t('clients.title')}</Text>
+            <Text style={[styles.pageTitle, !isWide && styles.pageTitleMobile]}>{t('clients.title')}</Text>
             {clients.length > 0 && (
               <Text style={styles.pageSub}>
                 {t('clients.header_count', { count: clients.length })}
@@ -943,7 +948,7 @@ export default function ClientsScreen() {
               </Text>
             )}
           </View>
-          <View style={styles.viewToggle}>
+          <View style={[styles.viewToggle, !isWide && styles.viewToggleMobile]}>
             {(['cards', 'list'] as ViewMode[]).map(mode => (
               <TouchableOpacity
                 key={mode}
@@ -1054,6 +1059,9 @@ export default function ClientsScreen() {
           </View>
         )}
 
+        {!isWide ? mobileFiltersToggle : null}
+        {isWide || mobileFiltersOpen ? (
+          <>
         {/* Niveau 2 : filtres rapides en un clic (choix unique). */}
         <View style={styles.actionFilterRow}>
           {QUICK_FILTERS.map(q => {
@@ -1163,6 +1171,8 @@ export default function ClientsScreen() {
           </TouchableOpacity>
         )}
 
+          </>
+        ) : null}
         {/* Search */}
         <View style={styles.searchWrap}>
           <Text style={styles.searchEmoji}>🔍</Text>
@@ -1176,6 +1186,19 @@ export default function ClientsScreen() {
           />
         </View>
 
+    </>
+  )
+
+  return (
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      <View style={styles.container}>
+        <View style={[styles.inner, isWide && styles.innerWide]}>
+
+        {/* En-tête, populations, filtres et recherche : fixes sur grand écran ; sur mobile, ils
+            défilent avec la liste (ListHeaderComponent) pour laisser la place aux contacts. */}
+        {isWide ? headerArea : null}
+
         {/* List */}
         {/* ACTION-3.5 — les 3 requêtes groupées ne se rechargent qu'une fois par ouverture de
             l'écran (useActionAvailability), jamais au changement d'horizon/type ; ce loading ne
@@ -1186,7 +1209,7 @@ export default function ClientsScreen() {
             donc ce garde-fou s'applique quel que soit sourceFilter, plus seulement aux filtres
             spécifiques (§15 inchangé : jamais un ancien résultat présenté comme le nouveau). */}
         {(loading || (actionFilter === 'todo' && actionsLoading))
-          ? <ActivityIndicator style={styles.loader} color={colors.primaryAction} />
+          ? <>{!isWide ? headerArea : null}<ActivityIndicator style={styles.loader} color={colors.primaryAction} /></>
           : (
             <FlatList
               key={viewMode === 'list' ? 'list' : isWide ? '2-col' : '1-col'}
@@ -1194,6 +1217,7 @@ export default function ClientsScreen() {
               columnWrapperStyle={viewMode === 'cards' && isWide ? styles.columnWrapper : undefined}
               data={actionFiltered}
               keyExtractor={c => c.id}
+              ListHeaderComponent={!isWide ? <View style={styles.mobileListHeader}>{headerArea}</View> : undefined}
               extraData={[statusLabels, actionFilter, sourceFilter, expandedActionClientIds, extraFilter, viewMode, brandsByClient]}
               renderItem={({ item }) => {
                 if (viewMode === 'list') {
@@ -1375,6 +1399,13 @@ function makeStyles(colors: ThemeColors) {
   // ── Page header ────────────────────────────────────────────────────────────
   pageHeader: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 14 },
   pageHeading: { flex: 1, minWidth: 0 },
+  pageHeaderMobile: { flexWrap: 'wrap', alignItems: 'center', paddingTop: 16, paddingBottom: 10 },
+  pageHeadingMobile: { flexBasis: '100%' },
+  pageTitleMobile: { fontSize: 26, lineHeight: 32 },
+  viewToggleMobile: { marginLeft: 0 },
+  mobileListHeader: { marginHorizontal: -16, marginTop: -16 },
+  mobileFiltersToggle: { alignSelf: 'flex-start', marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  mobileFiltersToggleText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.primary },
   pageEyebrow: { fontSize: 11, fontFamily: fonts.bold, color: colors.primary, textTransform: 'uppercase', letterSpacing: 1.2, marginBottom: 4 },
   pageTitle:  { fontSize: 30, fontFamily: fonts.display, color: colors.text, letterSpacing: -0.6, lineHeight: 36 },
   pageSub:    { fontSize: 14, fontFamily: fonts.body, color: colors.textSecondary, marginTop: 4 },

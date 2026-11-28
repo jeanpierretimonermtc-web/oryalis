@@ -39,6 +39,8 @@ import type { FollowupConflict, UpcomingAppointmentOption, OutcomeRevisionPlan, 
 import { AUTOMATION_RULES, renderRuleTitle, renderRuleDescription } from '@/features/automations/automationService'
 import { FOLLOWUP_DATE_PRESETS, followupPresetDate, followupPresetDays } from '@/features/followups/followupDatePresets'
 import { AutomationChannelPicker } from '@/features/automations/AutomationChannelPicker'
+import { answersFromOutcomes, buildAnswerSentence } from '@/features/appointments/outcomeAnswers'
+import type { ProductAnswer, PartnerAnswer, PurchaseType } from '@/features/appointments/outcomeAnswers'
 import { AppointmentFollowupsPanel } from '@/features/appointments/AppointmentFollowupsPanel'
 import { AnchoredMenu } from '@/shared/components/ui/AnchoredMenu'
 import { LineIcon } from '@/shared/components/ui/LineIcon'
@@ -145,8 +147,6 @@ const OUTCOME_COLOR: Record<AppointmentOutcome, string> = {
 // Clôture : deux questions indépendantes, un seul choix par ligne (aucune contradiction
 // possible). Traduites dans le modèle existant : un résultat principal (avec ses détails) et
 // des "autres retombées" — aucune migration.
-type ProductAnswer = 'bought' | 'interested' | 'not_now' | 'none'
-type PartnerAnswer = 'recruited' | 'interested' | 'not_interested' | 'none'
 const PRODUCT_ANSWERS: ProductAnswer[] = ['bought', 'interested', 'not_now', 'none']
 const PARTNER_ANSWERS: PartnerAnswer[] = ['recruited', 'interested', 'not_interested', 'none']
 const PRODUCT_ANSWER_EMOJI: Record<ProductAnswer, string> = { bought: '🛒', interested: '✨', not_now: '⏸️', none: '—' }
@@ -155,7 +155,6 @@ const PRODUCT_ANSWER_OUTCOME: Record<ProductAnswer, AppointmentOutcome | null> =
 const PARTNER_ANSWER_OUTCOME: Record<PartnerAnswer, AppointmentOutcome | null> = { recruited: 'partner_recruited', interested: 'partner_potential', not_interested: 'not_interested', none: null }
 
 // Résultat principal = celui dont les détails comptent le plus (une vente crée la commande).
-type PurchaseType = 'simple' | 'subscription' | 'member'
 const PURCHASE_TYPES: PurchaseType[] = ['simple', 'subscription', 'member']
 const PRODUCT_INTEREST_CHOICES = ['product', 'product_range', 'subscription', 'member_account', 'sample', 'other'] as const
 type ProductInterestChoice = typeof PRODUCT_INTEREST_CHOICES[number]
@@ -206,35 +205,6 @@ function delayLabel(days: number, t: (key: string, opts?: any) => string): strin
   return t('appointments.delay_in_days', { count: days })
 }
 
-interface AnswerSummaryInput {
-  product: ProductAnswer | null
-  partner: PartnerAnswer | null
-  purchaseType: PurchaseType | null
-  productInterests: string[]
-  productInterestOther: string
-  partnerInterests: string[]
-  partnerInterestOther: string
-}
-function buildAnswerSentence(t: (key: string, opts?: any) => string, name: string, a: AnswerSummaryInput): string | null {
-  if (!a.product && !a.partner) return null
-  const withDetail = (text: string, detail: string[]) => detail.length > 0 ? `${text} (${detail.join(', ').toLowerCase()})` : text
-  const productDetail = a.product === 'bought' && a.purchaseType ? [t(`appointments.purchase_${a.purchaseType}`)]
-    : a.product === 'interested' ? a.productInterests.filter(c => c !== 'other').map(c => t(`outcome_interest_kinds.${c}`))
-      .concat(a.productInterests.includes('other') && a.productInterestOther.trim() ? [a.productInterestOther.trim()] : [])
-    : []
-  const partnerDetail = a.partner === 'recruited' || a.partner === 'interested'
-    ? a.partnerInterests.filter(c => c !== 'other').map(c => t(`appointments.partner_interest_${c}`))
-      .concat(a.partnerInterests.includes('other') && a.partnerInterestOther.trim() ? [a.partnerInterestOther.trim()] : [])
-    : []
-  const parts = [
-    a.product && a.product !== 'none' ? withDetail(t(`appointments.summary_product_${a.product}`), productDetail) : null,
-    a.partner && a.partner !== 'none' ? withDetail(t(`appointments.summary_partner_${a.partner}`), partnerDetail) : null,
-  ].filter(Boolean)
-  return parts.length > 0
-    ? t('appointments.summary_sentence', { name, parts: parts.join(t('appointments.summary_and')) })
-    : t('appointments.summary_nothing')
-}
-
 function primaryFromAnswers(product: ProductAnswer | null, partner: PartnerAnswer | null): AppointmentOutcome | null {
   if (product === 'bought') return 'sale_completed'
   if (partner === 'recruited') return 'partner_recruited'
@@ -252,19 +222,6 @@ function secondaryFromAnswers(product: ProductAnswer | null, partner: PartnerAns
   if (product === 'bought' || product === 'interested') codes.push(PRODUCT_ANSWER_OUTCOME[product]!)
   if (partner === 'recruited' || partner === 'interested') codes.push(PARTNER_ANSWER_OUTCOME[partner]!)
   return codes.filter(c => c !== primary)
-}
-
-function answersFromOutcomes(primary: AppointmentOutcome | null, others: AppointmentOutcome[]): { product: ProductAnswer | null; partner: PartnerAnswer | null } {
-  if (primary === 'other') return { product: 'none', partner: 'none' }
-  const all = [primary, ...others]
-  const product: ProductAnswer | null = all.includes('sale_completed') ? 'bought'
-    : all.includes('interested') ? 'interested'
-    : all.includes('not_interested') ? 'not_now'
-    : null
-  const partner: PartnerAnswer | null = all.includes('partner_recruited') ? 'recruited'
-    : all.includes('partner_potential') ? 'interested'
-    : null
-  return { product, partner }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

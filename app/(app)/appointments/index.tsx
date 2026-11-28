@@ -1126,8 +1126,11 @@ export default function AgendaScreen() {
           style={[
             styles.hoverPanel,
             {
-              left: Math.max(8, Math.min(hoverPos.x + 14, screenW - HOVER_PANEL_W - 12)),
-              top: Math.max(8, Math.min(hoverPos.y + 14, screenH - HOVER_PANEL_EST_H - 12)),
+              // Positionné par rapport à la fenêtre (et non au conteneur décalé par la barre
+              // latérale) ; bascule à gauche / au-dessus du curseur près des bords.
+              position: (Platform.OS === 'web' ? 'fixed' : 'absolute') as any,
+              left: Math.max(8, hoverPos.x + 14 + HOVER_PANEL_W > screenW - 12 ? hoverPos.x - HOVER_PANEL_W - 14 : hoverPos.x + 14),
+              top: Math.max(8, hoverPos.y + 14 + HOVER_PANEL_EST_H > screenH - 12 ? hoverPos.y - HOVER_PANEL_EST_H - 14 : hoverPos.y + 14),
             },
           ]}
         >
