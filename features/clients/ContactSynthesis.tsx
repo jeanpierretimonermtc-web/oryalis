@@ -11,6 +11,7 @@ import { formatMoney } from '@/shared/lib/moneyFormat'
 import type { Client, Followup, Interaction, Note, OrderItem, OrderListItem, Recommendation, RecurringProgram } from '@/shared/lib/types'
 import type { AppointmentWithContext } from '@/features/appointments/appointmentTypes'
 import { hybridLinesFromItems } from '@/features/orders/orderItemService'
+import { SubscriptionCard } from './SubscriptionCard'
 
 interface Props {
   client: Client
@@ -34,6 +35,9 @@ interface Props {
   onPlanAppointment: () => void
   onAddNote: () => void
   onOpenHistory: () => void
+  onOpenProgram: (programId: string) => void
+  // Délai « Bientôt à court » des relances automatiques : estime la fin d'un produit acheté.
+  runoutDays: number
 }
 
 const MAX_PRODUCTS = 3
@@ -49,6 +53,10 @@ export function ContactSynthesis(props: Props) {
   const sortedOrders = useMemo(() => [...orders].sort((a, b) => b.order_date.localeCompare(a.order_date)), [orders])
   const ordersTotal = orders.reduce((sum, o) => sum + (o.amount ?? 0), 0)
   const hasAmounts = orders.some(o => o.amount != null)
+  const ordersWithAmount = orders.filter(o => o.amount != null)
+  const averageBasket = ordersWithAmount.length > 0 ? ordersTotal / ordersWithAmount.length : null
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const addDays = (date: string, days: number) => { const d = new Date(`${date.slice(0, 10)}T12:00:00`); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10) }
 
   // Dates courtes dans les cases "En bref" (jour/mois, + année si différente) : jamais tronquées.
   const fmtShort = (d: string) => {
@@ -93,6 +101,53 @@ export function ContactSynthesis(props: Props) {
     .filter(a => a.start_at <= nowIso)
     .sort((a, b) => b.start_at.localeCompare(a.start_at))[0] ?? null
 
+  // ── Carte Commandes : abonnements (par programme) + achats ponctuels ─────────────────────
+  const programSummaries = useMemo(() => activePrograms.map(p => {
+    const programOrders = sortedOrders.filter(ord => ord.recurring_program_id === p.id)
+    const template = (p.renewal_products ?? []).filter(l => l.name?.trim())
+    const lastLines = programOrders[0] ? hybridLinesFromItems(programOrders[0], orderItemsByOrderId[programOrders[0].id]) : []
+    const lines = template.length > 0 ? template : lastLines
+    const nextAmount = template.length > 0
+      ? template.reduce((sum, l) => sum + (l.price ?? 0) * Math.max(1, l.qty), 0)
+      : programOrders[0]?.amount ?? null
+    const firstAmount = programOrders.length > 0 ? programOrders[programOrders.length - 1].amount : null
+    return {
+      program: p,
+      name: p.label || (p.brand_id && brandNames[p.brand_id]) || t('clients.synthesis_subscription_default'),
+      brand: p.brand_id ? brandNames[p.brand_id] ?? null : null,
+      products: lines.map(l => l.name).filter(Boolean),
+      nextAmount,
+      // « 1er mois 136 €, puis 49 €/mois » quand la commande type diffère de la première commande.
+      firstAmount: template.length > 0 && firstAmount != null && nextAmount != null && Math.abs(firstAmount - nextAmount) > 0.5 ? firstAmount : null,
+    }
+  }), [activePrograms, sortedOrders, orderItemsByOrderId, brandNames, t])
+
+  const oneOffProducts = useMemo(() => {
+    const oneOff = sortedOrders.filter(ord => !ord.recurring_program_id)
+    const counts = new Map<string, number>()
+    for (const ord of oneOff) {
+      for (const line of hybridLinesFromItems(ord, orderItemsByOrderId[ord.id])) {
+        const key = line.name.trim().toLowerCase()
+        if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
+    }
+    const seen = new Set<string>()
+    const list: { name: string; qty: number; price: number | null; date: string; runout: string; repeat: boolean }[] = []
+    for (const ord of oneOff) {
+      for (const line of hybridLinesFromItems(ord, orderItemsByOrderId[ord.id])) {
+        const key = line.name.trim().toLowerCase()
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        list.push({
+          name: line.name, qty: Math.max(1, line.qty), price: line.price ?? null, date: ord.order_date,
+          runout: addDays(ord.order_date, props.runoutDays), repeat: (counts.get(key) ?? 0) >= 2,
+        })
+        if (list.length >= MAX_PRODUCTS) return list
+      }
+    }
+    return list
+  }, [sortedOrders, orderItemsByOrderId, props.runoutDays])
+
   // Produits : lignes des commandes les plus récentes, complétées par les recommandations.
   const products = useMemo(() => {
     const seen = new Set<string>()
@@ -117,17 +172,24 @@ export function ContactSynthesis(props: Props) {
     return list
   }, [sortedOrders, orderItemsByOrderId, recommendations, t, locale])
 
-  // Dernier échange : la plus récente entre une note et une interaction terminée.
+  // Dernier échange : même règle que « Dernier contact » (RDV réalisé, échange terminé, relance
+  // faite), plus les notes — les deux cases ne se contredisent plus.
   const lastExchange = useMemo(() => {
     const candidates: { date: string; text: string }[] = []
     const lastNote = [...notes].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
     if (lastNote) candidates.push({ date: lastNote.created_at, text: lastNote.content })
-    const lastInteraction = interactions
-      .filter(i => i.completed_at && (i.summary || i.subject))
-      .sort((a, b) => (b.completed_at as string).localeCompare(a.completed_at as string))[0]
-    if (lastInteraction) candidates.push({ date: lastInteraction.completed_at as string, text: (lastInteraction.summary || lastInteraction.subject) as string })
+    for (const i of interactions) {
+      if (i.completed_at) candidates.push({ date: i.completed_at, text: i.summary || i.notes_brutes || i.subject || t(`interaction_types.${i.interaction_type}`) })
+    }
+    for (const f of followups) {
+      if (f.done) candidates.push({ date: f.updated_at ?? f.created_at, text: `${t('clients.synthesis_contact_followup')} · ${f.title ?? f.content ?? ''}` })
+    }
+    for (const a of appointments) {
+      if (a.status === 'completed') candidates.push({ date: a.start_at, text: `${t('clients.synthesis_contact_appointment')} · ${a.title}` })
+    }
     return candidates.sort((a, b) => b.date.localeCompare(a.date))[0] ?? null
-  }, [notes, interactions])
+  }, [notes, interactions, followups, appointments, t])
+  const isPartner = client.contact_role.includes('distributor') || client.contact_role.includes('leader')
 
   const hasExpectations = !!(client.expectation_goals || client.contact_preference || client.expectation_habits || client.next_exchange_questions)
   const questions = (client.next_exchange_questions ?? '').split('\n').map(q => q.trim()).filter(Boolean)
@@ -175,23 +237,14 @@ export function ContactSynthesis(props: Props) {
             t('clients.synthesis_orders'),
             orders.length > 0 && hasAmounts ? formatMoney(ordersTotal, locale) : String(orders.length),
             sortedOrders[0]
-              ? tileMeta(t('clients.synthesis_orders_meta', { count: orders.length, date: fmtShort(sortedOrders[0].order_date) }))
+              ? tileMeta([
+                  t('clients.synthesis_orders_count', { count: orders.length }),
+                  averageBasket != null && orders.length > 1 ? t('clients.synthesis_average_basket', { amount: formatMoney(averageBasket, locale) }) : null,
+                  t('clients.synthesis_last_order', { date: fmtShort(sortedOrders[0].order_date) }),
+                ].filter(Boolean).join(' · '))
               : tileLink(t('clients.synthesis_record'), props.onAddOrder),
             orders.length === 0,
           )}
-          {/* Abonnements : nombre d'abonnements actifs ; détail par marque s'il y en a plusieurs,
-              sinon la prochaine échéance. */}
-          {showPrograms ? tile(
-            t('clients.synthesis_subscriptions'),
-            String(activePrograms.length),
-            tileMeta(
-              activePrograms.length === 0 ? t('clients.synthesis_none')
-                : activePrograms.length === 1
-                  ? (nextProgramDate ? t('clients.synthesis_next_on', { date: fmtShort(nextProgramDate) }) : '')
-                  : programsByBrandLabel,
-            ),
-            activePrograms.length === 0,
-          ) : null}
           {tile(
             t('clients.synthesis_appointments'),
             String(keptAppointments.length),
@@ -200,12 +253,12 @@ export function ContactSynthesis(props: Props) {
               : tileLink(t('clients.synthesis_plan'), props.onPlanAppointment),
             keptAppointments.length === 0,
           )}
-          {tile(
+          {isPartner || client.referrals_count ? tile(
             t('clients.synthesis_referrals'),
             String(client.referrals_count ?? 0),
             tileMeta(''),
             !client.referrals_count,
-          )}
+          ) : null}
         </View>
       </View>
 
@@ -245,24 +298,70 @@ export function ContactSynthesis(props: Props) {
           {/* ── À venir ── */}
           {upcoming ?? emptyCard(`📆 ${t('clients.upcoming_title')}`, t('clients.synthesis_nothing_planned'), `📅 ${t('clients.synthesis_plan_appointment')}`, props.onPlanAppointment)}
 
-          {/* ── Ses produits ── */}
-          {products.length > 0 ? (
-            <View style={styles.card}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.cardTitle}>🌿 {t('clients.synthesis_products')}</Text>
-                <TouchableOpacity onPress={props.onAddOrder} activeOpacity={0.7}>
-                  <Text style={styles.linkText}>{t('clients.synthesis_orders')} ›</Text>
-                </TouchableOpacity>
-              </View>
-              {products.map((p, i) => (
-                <View key={i} style={styles.listRow}>
-                  <Text style={styles.listText} numberOfLines={1}>{p.name}</Text>
-                  <Text style={styles.listMeta}>{p.meta}</Text>
-                </View>
-              ))}
-            </View>
-          ) : emptyCard(`🌿 ${t('clients.synthesis_products')}`, t('clients.synthesis_no_products'), `🛒 ${t('clients.synthesis_record_order')}`, props.onAddOrder)}
         </View>
+      </View>
+
+      {/* ── Commandes : abonnements + achats ponctuels ── */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.cardTitle}>🛒 {t('clients.synthesis_orders')}</Text>
+          <View style={styles.headerActions}>
+            {orders.length > 0 && hasAmounts ? (
+              <Text style={styles.listMeta}>{formatMoney(ordersTotal, locale)} · {t('clients.synthesis_orders_count', { count: orders.length })}</Text>
+            ) : null}
+            <TouchableOpacity style={styles.smallBtn} onPress={props.onAddOrder} activeOpacity={0.8}>
+              <Text style={styles.smallBtnText}>＋ {t('clients.synthesis_order_short')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {orders.length === 0 && programSummaries.length === 0 ? (
+          <Text style={styles.mutedText}>{t('clients.synthesis_no_orders_yet')}</Text>
+        ) : null}
+
+        {showPrograms && programSummaries.length > 0 ? (
+          <View style={styles.orderSection}>
+            <Text style={styles.orderSectionTitle}>🔄 {t('clients.synthesis_subscription_section', { count: programSummaries.length })}</Text>
+            {programSummaries.map(ps => (
+              <SubscriptionCard key={ps.program.id} program={ps.program} orders={orders} onOpen={() => props.onOpenProgram(ps.program.id)} />
+            ))}
+          </View>
+        ) : null}
+
+        {oneOffProducts.length > 0 ? (
+          <View style={styles.orderSection}>
+            <Text style={styles.orderSectionTitle}>🛍️ {t('clients.synthesis_one_off_section')}</Text>
+            {oneOffProducts.map((p, i) => {
+              const ending = p.runout <= addDays(todayStr, 7)
+              return (
+                <View key={i} style={styles.oneOffRow}>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text style={styles.listText} numberOfLines={1}>{p.name}</Text>
+                    <Text style={styles.listMeta}>
+                      {[
+                        p.price != null ? `${p.qty} × ${formatMoney(p.price, locale)}` : `${p.qty} ×`,
+                        t('clients.synthesis_ordered_on', { date: fmtShort(p.date) }),
+                        t(ending ? 'clients.synthesis_ended_around' : 'clients.synthesis_ends_around', { date: fmtShort(p.runout) }),
+                      ].join(' · ')}
+                    </Text>
+                    {p.repeat && programSummaries.length === 0 ? <Text style={styles.hintText}>💡 {t('clients.synthesis_suggest_subscription')}</Text> : null}
+                  </View>
+                  {ending ? (
+                    <TouchableOpacity style={styles.smallBtn} onPress={props.onAddOrder} activeOpacity={0.8}>
+                      <Text style={styles.smallBtnText}>{t('clients.synthesis_reorder')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              )
+            })}
+          </View>
+        ) : null}
+
+        {orders.length > 0 ? (
+          <TouchableOpacity onPress={props.onAddOrder} activeOpacity={0.7} style={{ alignSelf: 'flex-end' }}>
+            <Text style={styles.linkText}>{t('clients.synthesis_all_orders')} ›</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {/* ── Dernier échange ── */}
@@ -307,6 +406,14 @@ function makeStyles(colors: ThemeColors) {
     listRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
     listText: { fontSize: 13, fontFamily: fonts.medium, color: colors.text, flexShrink: 1 },
     listMeta: { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' },
+    smallBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primaryLight },
+    smallBtnText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.primary },
+    orderSection: { gap: 8, paddingTop: 4 },
+    orderSectionTitle: { fontSize: 11.5, fontFamily: fonts.bold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4 },
+    programRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: colors.secondaryLight },
+    oneOffRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
+    hintText: { fontSize: 12, fontFamily: fonts.medium, color: colors.tertiary },
     linkText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.primary },
     primaryBtn: { alignSelf: 'flex-start', paddingVertical: 9, paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.primaryAction },
     primaryBtnText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.onPrimary },

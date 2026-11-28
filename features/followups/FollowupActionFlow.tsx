@@ -20,9 +20,10 @@ type FlowClient = Pick<Client, 'first_name' | 'full_name' | 'next_lrp_date' | 'p
 const MESSAGE_CHANNELS: ExternalShareChannel[] = ['whatsapp', 'sms', 'email']
 const ACTION_ICONS = { whatsapp: '💬', sms: '📱', email: '✉️', call: '📞' }
 
-// Les étapes d'accompagnement gardent leur parcours, et une relance "RDV" se traite dans l'agenda.
+// Toute relance (y compris une étape d'accompagnement) suit le même parcours ; une relance
+// "RDV" se traite dans l'agenda.
 export function followupActionKind(followup: Followup): 'reply' | 'message' | 'call' | null {
-  if (followup.done || followup.cancelled_at || followup.care_journey_id) return null
+  if (followup.done || followup.cancelled_at) return null
   if (followup.awaiting_reply_since) return 'reply'
   if (followup.action_type === 'rdv') return null
   return followup.action_type === 'call' ? 'call' : 'message'
@@ -50,22 +51,38 @@ export function awaitingReplyLabel(followup: Followup, name: string, t: TFunctio
   return t('followups.awaiting_reply_days', { name, days })
 }
 
-export function FollowupActionRow({ followup, name, onPress }: {
+// Mêmes boutons pour toute relance, partout : action du canal, « Fait », « ⋯ » (fiche détaillée).
+export function FollowupActionRow({ followup, name, onPress, onDone, onMore }: {
   followup: Followup
   name: string
   onPress: () => void
+  onDone?: () => void
+  onMore?: () => void
 }) {
   const { t } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  if (!followupActionKind(followup)) return null
+  const kind = followupActionKind(followup)
+  if (!kind && !onDone && !onMore) return null
   const awaiting = awaitingReplyLabel(followup, name, t)
   return (
     <View style={styles.row}>
       {awaiting ? <Text style={styles.awaitingText}>{awaiting}</Text> : <View style={styles.spacer} />}
-      <TouchableOpacity style={styles.actionBtn} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
-        <Text style={styles.actionBtnText}>{followupActionLabel(followup, t)}</Text>
-      </TouchableOpacity>
+      {kind ? (
+        <TouchableOpacity style={styles.actionBtn} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={styles.actionBtnText}>{followupActionLabel(followup, t)}</Text>
+        </TouchableOpacity>
+      ) : null}
+      {onDone && !followup.done ? (
+        <TouchableOpacity style={styles.doneBtn} onPress={onDone} activeOpacity={0.85} accessibilityRole="button">
+          <Text style={styles.doneBtnText}>✓ {t('care.done')}</Text>
+        </TouchableOpacity>
+      ) : null}
+      {onMore ? (
+        <TouchableOpacity style={styles.moreBtn} onPress={onMore} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel={t('followups.more_options')}>
+          <Text style={styles.moreBtnText}>⋯</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   )
 }
@@ -174,6 +191,10 @@ function makeStyles(colors: ThemeColors) {
     awaitingText: { flex: 1, minWidth: 160, fontSize: 12, fontFamily: fonts.medium, color: colors.textSecondary },
     actionBtn: { backgroundColor: colors.primary, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9 },
     actionBtnText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.onPrimary },
+    doneBtn: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    doneBtnText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.text },
+    moreBtn: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    moreBtnText: { fontSize: 16, fontFamily: fonts.bold, color: colors.text, lineHeight: 20 },
     overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center', padding: 16 },
     sheet: { width: '100%', maxWidth: 380, backgroundColor: colors.card, borderRadius: 18, padding: 20, gap: 14 },
     sheetText: { fontSize: 14, fontFamily: fonts.medium, color: colors.text },

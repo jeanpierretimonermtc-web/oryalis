@@ -233,6 +233,8 @@ export interface RecurringProgramOccurrence {
   notes: string | null
   // AUTO-RENEWAL-1 — confirmée par Oryalis (mode automatique), jamais par un clic.
   auto_confirmed: boolean
+  // Produits propres à cette échéance (mois exceptionnel) ; null = commande des mois suivants.
+  products?: OrderProduct[] | null
   created_at: string
   updated_at: string
 }
@@ -531,6 +533,8 @@ export interface Brand {
   program_name: string | null
   // BRAND-ROLES-1 — libellés propres à la marque, par rôle réseau.
   role_labels: Partial<Record<BrandNetworkRole, string>>
+  // Produits « 1er mois seulement » retenus pour cette marque (test, kit d'adhésion…).
+  first_month_products?: string[]
   created_at: string
   updated_at: string
 }
@@ -831,6 +835,9 @@ export interface NetworkNode extends Pick<Client,
   'id' | 'full_name' | 'first_name' | 'email' | 'phone' |
   'contact_role' | 'sponsor_id' | 'updated_at' | 'created_at'
 > {
+  // Dernier contact (RDV réalisé, échange, relance faite) : couleur d'activité du réseau.
+  last_interaction_at?: string | null
+  avatar_url?: string | null
   children: NetworkNode[]
   level: number
   // BRAND-NETWORK-1 — rôle dans le réseau de la marque affichée (absent hors marque).

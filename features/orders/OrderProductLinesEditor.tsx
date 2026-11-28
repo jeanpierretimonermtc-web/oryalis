@@ -12,9 +12,12 @@ import { generateOrderItemId } from './orderItemService'
 import { computeOrderProductsTotal } from './orderService'
 
 // Lignes de produits d'une nouvelle commande : produits du catalogue (prix repris) ou libres.
-export function OrderProductLinesEditor({ lines, onChange }: {
+export function OrderProductLinesEditor({ lines, onChange, firstOnlyIds, onToggleFirstOnly }: {
   lines: OrderProduct[]
   onChange: (lines: OrderProduct[]) => void
+  // Abonnement : lignes à ne pas reprendre les mois suivants (test, kit d'adhésion…).
+  firstOnlyIds?: Set<string>
+  onToggleFirstOnly?: (lineId: string) => void
 }) {
   const { t } = useTranslation()
   const { colors } = useTheme()
@@ -35,7 +38,8 @@ export function OrderProductLinesEditor({ lines, onChange }: {
   return (
     <View style={styles.block}>
       {lines.map((line, i) => (
-        <View key={line.id ?? i} style={styles.lineRow}>
+        <View key={line.id ?? i} style={styles.lineWrap}>
+        <View style={styles.lineRow}>
           <TextInput
             style={[styles.lineInput, styles.nameInput]}
             value={line.name}
@@ -67,6 +71,14 @@ export function OrderProductLinesEditor({ lines, onChange }: {
             <X size={16} color={colors.textTertiary} />
           </TouchableOpacity>
         </View>
+        {onToggleFirstOnly && line.id ? (
+          <TouchableOpacity style={styles.recurChip} onPress={() => onToggleFirstOnly(line.id!)} activeOpacity={0.75}>
+            <Text style={[styles.recurChipText, firstOnlyIds?.has(line.id) && styles.recurChipTextFirst]}>
+              {firstOnlyIds?.has(line.id) ? `1️⃣ ${t('orders.first_month_only')}` : `🔁 ${t('orders.every_month')}`}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+        </View>
       ))}
       <View style={styles.actions}>
         <TouchableOpacity style={styles.addBtn} onPress={() => setPickerOpen(true)} activeOpacity={0.8}>
@@ -87,7 +99,11 @@ export function OrderProductLinesEditor({ lines, onChange }: {
 function makeStyles(colors: ThemeColors) {
   return StyleSheet.create({
     block: { gap: 8 },
+    lineWrap: { gap: 4 },
     lineRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    recurChip: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    recurChipText: { fontSize: 11.5, fontFamily: fonts.semibold, color: colors.textSecondary },
+    recurChipTextFirst: { color: colors.warning },
     lineInput: {
       borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8,
       fontSize: 14, fontFamily: fonts.body, color: colors.text, backgroundColor: colors.card,

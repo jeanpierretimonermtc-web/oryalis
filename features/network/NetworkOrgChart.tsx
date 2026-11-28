@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Image } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import type { ThemeColors } from '@/shared/theme/colors'
@@ -8,6 +8,7 @@ import { getRoleColors, getPrimaryRole } from '@/shared/theme/roleColors'
 import { useAppConfig } from '@/features/settings/AppConfigProvider'
 import type { Brand, NetworkNode, UplineNode } from '@/shared/lib/types'
 import { brandRoleLabel } from '@/features/brands/brandRoleLabels'
+import { gravatarUrl } from '@/shared/lib/gravatar'
 import { NETWORK_ROLES } from './networkService'
 
 // Partenaire = rôle réseau ou déjà parrain de quelqu'un : il a sa propre branche.
@@ -23,12 +24,37 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('')
 }
 
-function activityColor(updatedAt: string | null, colors: ThemeColors): string {
-  if (!updatedAt) return colors.textTertiary
-  const days = Math.floor((Date.now() - new Date(updatedAt).getTime()) / 86400000)
+// Couleur selon le DERNIER CONTACT (jamais une simple modification de la fiche).
+export function lastContactDays(node: Pick<NetworkNode, 'last_interaction_at'>): number | null {
+  if (!node.last_interaction_at) return null
+  // Un contact du jour (fuseau, heure à venir) ne donne jamais un nombre de jours négatif.
+  return Math.max(0, Math.floor((Date.now() - new Date(node.last_interaction_at).getTime()) / 86400000))
+}
+export function activityColor(node: Pick<NetworkNode, 'last_interaction_at'>, colors: ThemeColors): string {
+  const days = lastContactDays(node)
+  if (days === null) return colors.textTertiary
   if (days < 15) return colors.success
   if (days < 30) return colors.warning
   return colors.danger
+}
+
+const CLIENTS_PREVIEW = 5
+
+export function NodeAvatar({ name, photoUrl, email, bg, fg, styles }: {
+  name: string; photoUrl?: string | null; email?: string | null; bg: string; fg: string
+  styles: ReturnType<typeof makeStyles>
+}) {
+  const candidates = [photoUrl, email ? gravatarUrl(email, 96) : null].filter((u): u is string => !!u)
+  const [failed, setFailed] = useState(0)
+  const uri = candidates[failed]
+  if (uri) {
+    return <Image source={{ uri }} style={styles.avatarImg} onError={() => setFailed(n => n + 1)} accessibilityLabel={name} />
+  }
+  return (
+    <View style={[styles.avatar, { backgroundColor: bg }]}>
+      <Text style={[styles.avatarText, { color: fg }]}>{initials(name)}</Text>
+    </View>
+  )
 }
 
 interface Props {
@@ -39,9 +65,14 @@ interface Props {
   onManageUpline: () => void
   // BRAND-ROLES-1 — marque de l'arbre affiché : son vocabulaire pour les rôles.
   brand?: Brand | null
+  // Autres marques d'un contact (repère « aussi chez … »).
+  otherBrandsOf?: (clientId: string) => string[]
+  // Photo du praticien (carte « Vous »).
+  mePhotoUrl?: string | null
+  meEmail?: string | null
 }
 
-export function NetworkOrgChart({ roots, meLabel, upline, onOpen, onManageUpline, brand = null }: Props) {
+export function NetworkOrgChart({ roots, meLabel, upline, onOpen, onManageUpline, brand = null, otherBrandsOf = () => [], mePhotoUrl = null, meEmail = null }: Props) {
   const { t } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -53,7 +84,13 @@ export function NetworkOrgChart({ roots, meLabel, upline, onOpen, onManageUpline
     return next
   })
 
-  const ctx = { styles, colors, collapsed, toggle, onOpen, brand }
+  const [expandedClients, setExpandedClients] = useState<Set<string>>(new Set())
+  const toggleClients = (id: string) => setExpandedClients(prev => {
+    const next = new Set(prev)
+    next.has(id) ? next.delete(id) : next.add(id)
+    return next
+  })
+  const ctx = { styles, colors, collapsed, toggle, onOpen, brand, otherBrandsOf, expandedClients, toggleClients }
 
   return (
     <ScrollView horizontal contentContainerStyle={styles.scrollH} showsHorizontalScrollIndicator>
@@ -80,9 +117,7 @@ export function NetworkOrgChart({ roots, meLabel, upline, onOpen, onManageUpline
             ctx={ctx}
             card={
               <View style={[styles.card, styles.meCard]}>
-                <View style={[styles.avatar, { backgroundColor: colors.primary }]}>
-                  <Text style={[styles.avatarText, { color: colors.onPrimary }]}>🙋</Text>
-                </View>
+                <NodeAvatar name={meLabel} photoUrl={mePhotoUrl} email={meEmail} bg={colors.primary} fg={colors.onPrimary} styles={styles} />
                 <View style={styles.cardBody}>
                   <Text style={[styles.cardName, { color: colors.primary }]} numberOfLines={1}>{meLabel}</Text>
                   <Text style={styles.cardSub}>{t('network.you')}</Text>
@@ -105,6 +140,9 @@ type Ctx = {
   collapsed: Set<string>
   toggle: (id: string) => void
   onOpen: (id: string) => void
+  otherBrandsOf: (clientId: string) => string[]
+  expandedClients: Set<string>
+  toggleClients: (id: string) => void
 }
 
 function Branch({ ctx, card, id, nodes, clientsTitle }: { ctx: Ctx; card: React.ReactNode; id: string; nodes: NetworkNode[]; clientsTitle: string }) {
@@ -128,7 +166,7 @@ function Branch({ ctx, card, id, nodes, clientsTitle }: { ctx: Ctx; card: React.
           <View style={styles.childrenRow}>
             {clients.length > 0 ? (
               <ChildSlot ctx={ctx} first last={partners.length === 0}>
-                <ClientsColumn ctx={ctx} title={clientsTitle} clients={clients} />
+                <ClientsColumn ctx={ctx} id={id} title={clientsTitle} clients={clients} />
               </ChildSlot>
             ) : null}
             {partners.map((p, i) => (
@@ -172,22 +210,25 @@ function PartnerBranch({ ctx, node }: { ctx: Ctx; node: NetworkNode }) {
       clientsTitle={t('network.clients_of', { name: node.first_name || node.full_name.split(' ')[0] })}
       card={
         <TouchableOpacity style={styles.card} onPress={() => ctx.onOpen(node.id)} activeOpacity={0.8}>
-          <View style={[styles.avatar, { backgroundColor: rc.bg }]}>
-            <Text style={[styles.avatarText, { color: rc.text }]}>{initials(node.full_name)}</Text>
-          </View>
+          <NodeAvatar name={node.full_name} photoUrl={node.avatar_url} email={node.email} bg={rc.bg} fg={rc.text} styles={styles} />
           <View style={styles.cardBody}>
             <View style={styles.nameRow}>
-              <View style={[styles.dot, { backgroundColor: activityColor(node.updated_at, colors) }]} />
+              <View style={[styles.dot, { backgroundColor: activityColor(node, colors) }]} />
               <Text style={styles.cardName} numberOfLines={1}>{node.full_name}</Text>
             </View>
             <Text style={[styles.cardSub, { color: rc.text }]} numberOfLines={1}>{node.networkRole && ctx.brand ? brandRoleLabel(ctx.brand, node.networkRole, getRoleLabel) : getRoleLabel(getPrimaryRole(node.contact_role))}</Text>
-            {node.children.length > 0 ? (
-              <Text style={styles.cardMeta} numberOfLines={1}>
-                {[
-                  partnersCount ? t('network.count_partners', { count: partnersCount }) : null,
-                  clientsCount ? t('network.count_clients', { count: clientsCount }) : null,
-                ].filter(Boolean).join(' · ')}
-              </Text>
+            <Text style={styles.cardMeta} numberOfLines={1}>
+              {[
+                partnersCount ? `👥 ${t('network.count_partners', { count: partnersCount })}` : null,
+                clientsCount ? t('network.count_clients', { count: clientsCount }) : null,
+                node.activeProgramId ? `🔄 ${t('network.subscription_active')}` : null,
+              ].filter(Boolean).join(' · ') || t('network.no_team_yet')}
+            </Text>
+            <Text style={styles.cardMeta} numberOfLines={1}>
+              {lastContactDays(node) === null ? t('network.never_contacted') : lastContactDays(node) === 0 ? t('network.last_contact_today') : t('network.last_contact_days', { count: lastContactDays(node) ?? 0 })}
+            </Text>
+            {ctx.otherBrandsOf(node.id).length > 0 ? (
+              <Text style={styles.cardMeta} numberOfLines={1}>🔗 {t('network.also_at', { brands: ctx.otherBrandsOf(node.id).join(', ') })}</Text>
             ) : null}
           </View>
         </TouchableOpacity>
@@ -196,23 +237,39 @@ function PartnerBranch({ ctx, node }: { ctx: Ctx; node: NetworkNode }) {
   )
 }
 
-function ClientsColumn({ ctx, title, clients }: { ctx: Ctx; title: string; clients: NetworkNode[] }) {
+function ClientsColumn({ ctx, id, title, clients }: { ctx: Ctx; id: string; title: string; clients: NetworkNode[] }) {
+  const { t } = useTranslation()
   const { styles, colors } = ctx
+  const expanded = ctx.expandedClients.has(id)
+  const visible = expanded ? clients : clients.slice(0, CLIENTS_PREVIEW)
   return (
     <View style={styles.clientsBox}>
       <Text style={styles.clientsTitle}>👤 {title} · {clients.length}</Text>
-      {clients.map(c => (
+      {visible.map(c => (
         <TouchableOpacity key={c.id} style={styles.clientRow} onPress={() => ctx.onOpen(c.id)} activeOpacity={0.75}>
-          <View style={[styles.dot, { backgroundColor: activityColor(c.updated_at, colors) }]} />
+          <View style={[styles.dot, { backgroundColor: activityColor(c, colors) }]} />
           <Text style={styles.clientName} numberOfLines={1}>{c.full_name}</Text>
+          {c.activeProgramId ? <Text style={styles.clientTag}>🔄</Text> : null}
+          {ctx.otherBrandsOf(c.id).length > 0 ? <Text style={styles.clientTag}>🔗</Text> : null}
         </TouchableOpacity>
       ))}
+      {clients.length > CLIENTS_PREVIEW ? (
+        <TouchableOpacity onPress={() => ctx.toggleClients(id)} activeOpacity={0.7} style={styles.moreClients}>
+          <Text style={styles.moreClientsText}>
+            {expanded ? `${t('network.clients_show_less')} ▴` : `+ ${t('network.clients_more', { count: clients.length - CLIENTS_PREVIEW })} ▾`}
+          </Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   )
 }
 
 const CARD_W = 200
 const LINE = 1.5
+
+export function makeOrgChartStyles(colors: ThemeColors) {
+  return makeStyles(colors)
+}
 
 function makeStyles(colors: ThemeColors) {
   return StyleSheet.create({
@@ -223,6 +280,7 @@ function makeStyles(colors: ThemeColors) {
     meCard: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
     avatar: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
     avatarText: { fontSize: 13, fontFamily: fonts.bold },
+    avatarImg: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.bgDim },
     cardBody: { flex: 1, gap: 1 },
     nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     cardName: { flexShrink: 1, fontSize: 13.5, fontFamily: fonts.semibold, color: colors.text },
@@ -241,6 +299,9 @@ function makeStyles(colors: ThemeColors) {
     clientsTitle: { fontSize: 11.5, fontFamily: fonts.semibold, color: colors.textSecondary, marginBottom: 4 },
     clientRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5, paddingHorizontal: 4, borderRadius: 8 },
     clientName: { flex: 1, fontSize: 13, fontFamily: fonts.body, color: colors.text },
+    clientTag: { fontSize: 11 },
+    moreClients: { paddingVertical: 4, paddingHorizontal: 4 },
+    moreClientsText: { fontSize: 12, fontFamily: fonts.semibold, color: colors.primary },
     uplineCard: { width: CARD_W, padding: 10, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.textTertiary, alignItems: 'center', gap: 1 },
     uplineEmpty: { width: CARD_W, paddingVertical: 10, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center' },
     uplineEmptyText: { fontSize: 12.5, fontFamily: fonts.medium, color: colors.textTertiary },

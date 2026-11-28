@@ -4,11 +4,11 @@ import { isBrandPartnerRole } from '@/features/brands/brandRoleLabels'
 import { isProgramEligibleForNextOccurrence } from '@/features/clients/recurringProgramService'
 
 const NETWORK_COLS =
-  'id, full_name, first_name, email, phone, contact_role, sponsor_id, updated_at, created_at'
+  'id, full_name, first_name, email, phone, avatar_url, contact_role, sponsor_id, last_interaction_at, updated_at, created_at'
 
 type FlatNode = Pick<Client,
   'id' | 'full_name' | 'first_name' | 'email' | 'phone' |
-  'contact_role' | 'sponsor_id' |
+  'contact_role' | 'sponsor_id' | 'last_interaction_at' | 'avatar_url' |
   'updated_at' | 'created_at'
 >
 

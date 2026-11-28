@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { View, Text, ScrollView, TouchableOpacity, TextInput, Switch, Modal, StyleSheet, ActivityIndicator } from 'react-native'
 import { router, Stack, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -12,6 +12,8 @@ import { OrderProductLinesEditor } from '@/features/orders/OrderProductLinesEdit
 import { generateOrderItemId } from '@/features/orders/orderItemService'
 import { computeOrderProductName, computeOrderProductsTotal } from '@/features/orders/orderService'
 import { LrpProgramFields } from '@/features/clients/LrpProgramFields'
+import { SubscriptionCard } from '@/features/clients/SubscriptionCard'
+import { fetchBrands, rememberFirstMonthProducts } from '@/features/brands/brandService'
 import { initialLrpProgramValue, buildProgramActivationPatch, getOrderProgramBadge } from '@/features/clients/lrpProgramService'
 import type { LrpProgramValue } from '@/features/clients/lrpProgramService'
 import { fetchProgramsForClient, createProgram, updateProgram, completeIfDurationReached } from '@/features/clients/recurringProgramService'
@@ -159,8 +161,42 @@ export default function ClientOrdersScreen() {
     setRenewalLines(template.map(line => ({ ...line, id: generateOrderItemId() })))
   }, [selectedProgramId, activePrograms])
 
+  // Lignes « 1er mois seulement » (test, kit d'adhésion…) : retirées des mois suivants.
+  const [firstOnlyIds, setFirstOnlyIds] = useState<Set<string>>(new Set())
+  const autoFlaggedRef = useRef<Set<string>>(new Set())
+  const selectedProgramBrandId = activePrograms.find(p => p.id === selectedProgramId)?.brand_id ?? null
+  const [brandFirstMonth, setBrandFirstMonth] = useState<string[]>([])
+  useEffect(() => {
+    if (!selectedProgramBrandId) { setBrandFirstMonth([]); return }
+    fetchBrands()
+      .then(list => setBrandFirstMonth(list.find(b => b.id === selectedProgramBrandId)?.first_month_products ?? []))
+      .catch(() => setBrandFirstMonth([]))
+  }, [selectedProgramBrandId])
+  // Produits déjà connus comme « 1er mois seulement » pour la marque : marqués d'office, une fois.
+  useEffect(() => {
+    if (brandFirstMonth.length === 0) return
+    const known = new Set(brandFirstMonth.map(n => n.trim().toLowerCase()))
+    const toFlag = productLines.filter(l => l.id && !autoFlaggedRef.current.has(l.id) && known.has(l.name.trim().toLowerCase()))
+    if (toFlag.length === 0) return
+    for (const l of toFlag) autoFlaggedRef.current.add(l.id!)
+    setFirstOnlyIds(prev => { const next = new Set(prev); for (const l of toFlag) next.add(l.id!); return next })
+  }, [productLines, brandFirstMonth])
+  function toggleFirstOnly(lineId: string) {
+    setFirstOnlyIds(prev => { const next = new Set(prev); if (next.has(lineId)) next.delete(lineId); else next.add(lineId); return next })
+  }
+  const cleanLines = (lines: OrderProduct[]) => lines
+    .filter(line => line.name.trim())
+    .map(({ id: _id, returnedQty: _returned, ...line }) => ({ ...line, name: line.name.trim(), qty: Math.max(1, line.qty) }))
+
   function renewalProductsToSave(): OrderProduct[] | null | undefined {
-    if (!differentRenewal) return selectedProgramHasTemplate ? null : undefined
+    if (!differentRenewal) {
+      const flagged = productLines.filter(l => l.id && firstOnlyIds.has(l.id))
+      if (flagged.length > 0) {
+        const kept = cleanLines(productLines.filter(l => !(l.id && firstOnlyIds.has(l.id))))
+        return kept.length > 0 ? kept : null
+      }
+      return selectedProgramHasTemplate ? null : undefined
+    }
     const lines = renewalLines
       .filter(line => line.name.trim())
       .map(({ id: _id, returnedQty: _returned, ...line }) => ({ ...line, name: line.name.trim(), qty: Math.max(1, line.qty) }))
@@ -200,6 +236,14 @@ export default function ClientOrdersScreen() {
       // seconde commande recréée).
       if (result && isLrp && lrpProgramValue && session?.user) {
         const renewalProducts = renewalProductsToSave()
+        // Mémoire de la marque : ces produits seront marqués d'office la prochaine fois.
+        if (selectedProgramBrandId) {
+          const flaggedNames = productLines.filter(l => l.id && firstOnlyIds.has(l.id)).map(l => l.name.trim()).filter(Boolean)
+          const unflaggedKnown = productLines.filter(l => l.id && !firstOnlyIds.has(l.id) && brandFirstMonth.some(n => n.trim().toLowerCase() === l.name.trim().toLowerCase())).map(l => l.name)
+          if (flaggedNames.length > 0 || unflaggedKnown.length > 0) {
+            rememberFirstMonthProducts(selectedProgramBrandId, flaggedNames, unflaggedKnown).catch(e => console.error('[orders.firstMonthMemory]', e))
+          }
+        }
         try {
           await linkOrderToProgram(result.order.id, lrpProgramValue, date, renewalProducts)
         } catch (e) {
@@ -212,6 +256,8 @@ export default function ClientOrdersScreen() {
       setDate(new Date().toISOString().split('T')[0])
       setProductName('')
       setProductLines([])
+      setFirstOnlyIds(new Set())
+      autoFlaggedRef.current = new Set()
       setAmount('')
       setIsLrp(false)
       setLrpProgramValue(null)
@@ -279,6 +325,14 @@ export default function ClientOrdersScreen() {
           <Text style={styles.kpiValue}>{totalAmount.toFixed(2)}€</Text>
         </View>
 
+        {/* ── Abonnements du contact (même carte que la Synthèse et le Profil) ── */}
+        {activePrograms.length > 0 ? (
+          <View style={styles.subscriptionsBlock}>
+            <Text style={styles.subscriptionsTitle}>{t('subscription_card.section_title')}</Text>
+            {activePrograms.map(p => <SubscriptionCard key={p.id} program={p} orders={orders} />)}
+          </View>
+        ) : null}
+
         {/* ── LRP-4.1 §9 — commande enregistrée, rattachement au programme en échec ─ */}
         {programLinkError ? (
           <View style={styles.programErrorBanner}>
@@ -305,7 +359,15 @@ export default function ClientOrdersScreen() {
               onChangeValue={setDate}
             />
             <Text style={styles.switchLabel}>{t('orders.fields.products')}</Text>
-            <OrderProductLinesEditor lines={productLines} onChange={setProductLines} />
+            <OrderProductLinesEditor
+              lines={productLines}
+              onChange={setProductLines}
+              firstOnlyIds={firstOnlyIds}
+              onToggleFirstOnly={isLrp && lrpProgramValue ? toggleFirstOnly : undefined}
+            />
+            {isLrp && lrpProgramValue && productLines.length > 0 ? (
+              <Text style={styles.renewalHint}>{t('orders.first_month_hint')}</Text>
+            ) : null}
             {productLines.length === 0 ? (
               <>
                 <Input
@@ -609,6 +671,10 @@ function makeStyles(colors: ThemeColors) {
   return StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   content:   { padding: 16, gap: 12, maxWidth: 720, alignSelf: 'center', width: '100%' },
+
+  subscriptionsBlock: { gap: 8 },
+
+  subscriptionsTitle: { fontSize: 12, fontFamily: fonts.bold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4 },
 
   kpiCard: {
     backgroundColor: colors.card,

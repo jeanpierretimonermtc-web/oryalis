@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, TextInput } from 'react-native'
 import { router, Stack, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -6,7 +6,7 @@ import { supabase } from '@/shared/lib/supabase'
 import { useAppConfig } from '@/features/settings/AppConfigProvider'
 import { fetchProgramById, updateProgram, completeIfDurationReached, deleteProgram } from '@/features/clients/recurringProgramService'
 import {
-  fetchOccurrencesForProgram, deriveOccurrenceDisplayStatus, confirmOccurrence, skipOccurrence,
+  fetchOccurrencesForProgram, deriveOccurrenceDisplayStatus, confirmOccurrence, skipOccurrence, updateOccurrenceProducts,
   reactivateProgram, computeReactivationCandidateDate, isReactivationDateWithinEnd,
 } from '@/features/clients/recurringOccurrenceService'
 import type { OccurrenceDisplayStatus, ReactivationMode, ReactivationChoice } from '@/features/clients/recurringOccurrenceService'
@@ -21,7 +21,9 @@ import { BrandPill } from '@/features/brands/BrandPill'
 import { programTitleForBrand } from '@/features/brands/programNaming'
 import { OrderEditModal } from '@/features/orders/OrderEditModal'
 import { OrderProductLinesEditor } from '@/features/orders/OrderProductLinesEditor'
-import { generateOrderItemId } from '@/features/orders/orderItemService'
+import { generateOrderItemId, hybridLinesFromItems } from '@/features/orders/orderItemService'
+import { rememberFirstMonthProducts } from '@/features/brands/brandService'
+import { AnchoredMenu } from '@/shared/components/ui/AnchoredMenu'
 import { DateInput } from '@/shared/components/ui/DateInput'
 import { formatDate } from '@/shared/lib/dateFormat'
 import { useTheme } from '@/shared/theme/ThemeProvider'
@@ -99,6 +101,12 @@ export default function RecurringProgramScreen() {
   const [renewalLinesSaved, setRenewalLinesSaved] = useState(false)
   const [renewalLinesError, setRenewalLinesError] = useState(false)
   // PROGRAM-DELETE-1 — suppression définitive, toujours confirmée (erreur de saisie ou test).
+  const [menuAnchor, setMenuAnchor] = useState<{ x: number; y: number } | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [renewalDirty, setRenewalDirty] = useState(false)
+  const [editingOccurrenceId, setEditingOccurrenceId] = useState<string | null>(null)
+  const [occurrenceDraft, setOccurrenceDraft] = useState<OrderProduct[]>([])
+  const [savingOccurrence, setSavingOccurrence] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteWithOrders, setDeleteWithOrders] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -122,7 +130,8 @@ export default function RecurringProgramScreen() {
       setProgram(p)
       setLoyaltyDraft(p.loyalty_percent != null ? String(p.loyalty_percent) : '')
       setNotesDraft(p.notes ?? '')
-      setRenewalLines((p.renewal_products ?? []).map(line => ({ ...line, id: line.id ?? generateOrderItemId() })))
+      // Sans commande des mois suivants enregistrée, le brouillon prérempli (voir plus bas) est conservé.
+      if (p.renewal_products) setRenewalLines(p.renewal_products.map(line => ({ ...line, id: line.id ?? generateOrderItemId() })))
       const [clientRes, ordersRes, occurrencesRes] = await Promise.all([
         supabase.from('clients').select('id, full_name').eq('id', p.client_id).single(),
         getOrdersByRecurringProgram(p.id),
@@ -164,6 +173,19 @@ export default function RecurringProgramScreen() {
   }
 
   useFocusEffect(useCallback(() => { load() }, [load]))
+
+  const prefilledRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!program || program.renewal_products != null || renewalLines.length > 0 || prefilledRef.current === program.id) return
+    const first = [...orders].filter(o => !o.cancelled_at).sort((a, b) => a.order_date.localeCompare(b.order_date))[0]
+    if (!first) return
+    const brand = brands.find(b => b.id === program.brand_id)
+    const known = new Set((brand?.first_month_products ?? []).map(n => n.trim().toLowerCase()))
+    prefilledRef.current = program.id
+    setRenewalLines(hybridLinesFromItems(first, undefined)
+      .filter(l => !known.has(l.name.trim().toLowerCase()))
+      .map(l => ({ ...l, id: generateOrderItemId() })))
+  }, [program, orders, brands, renewalLines.length])
 
   // LRP-5.1 §7/§8/§11 — pause/annulation ne touchent plus jamais l'échéance 'scheduled' en cours
   // (ni son statut, ni next_occurrence_date, qui reste synchronisé avec elle). `skipped` reste
@@ -233,6 +255,31 @@ export default function RecurringProgramScreen() {
       setRenewalLinesError(true)
     } finally {
       setSavingRenewalLines(false)
+    }
+  }
+
+  // Mois suivants : enregistrés automatiquement après une modification (≈ 1 s sans saisie).
+  useEffect(() => {
+    if (!renewalDirty) return
+    const timer = setTimeout(() => { setRenewalDirty(false); saveRenewalLines() }, 900)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renewalLines, renewalDirty])
+
+  async function saveOccurrenceProducts(occurrenceId: string, lines: OrderProduct[] | null) {
+    setSavingOccurrence(true)
+    try {
+      const cleaned = lines
+        ? lines.filter(l => l.name.trim()).map(({ id: _id, returnedQty: _r, ...l }) => ({ ...l, name: l.name.trim(), qty: Math.max(1, l.qty) }))
+        : null
+      await updateOccurrenceProducts(occurrenceId, cleaned && cleaned.length > 0 ? cleaned : null)
+      setEditingOccurrenceId(null)
+      await load()
+    } catch (e) {
+      console.error('[program.occurrenceProducts]', e)
+      setRenewalError(t('recurring_program.renewal_error'))
+    } finally {
+      setSavingOccurrence(false)
     }
   }
 
@@ -371,6 +418,15 @@ export default function RecurringProgramScreen() {
   const confirmedOccurrenceCount = occurrences.filter(o => o.status === 'confirmed').length
   const skippedOccurrenceCount = occurrences.filter(o => o.status === 'skipped').length
   const consumedOccurrenceCount = confirmedOccurrenceCount + skippedOccurrenceCount
+  // Numéro de mois (1, 2, 3…) de chaque échéance, dans l'ordre chronologique.
+  const occurrencesByDate = [...occurrences].sort((a, b) => a.scheduled_date.localeCompare(b.scheduled_date))
+  const monthNumberById: Record<string, number> = {}
+  occurrencesByDate.forEach((occ, i) => { monthNumberById[occ.id] = i + 1 })
+  const monthLimit = program.end_mode === 'occurrence_limit' ? program.occurrence_limit : null
+  const nextScheduled = occurrencesByDate.find(o => o.status === 'scheduled') ?? null
+  const currentMonth = nextScheduled ? monthNumberById[nextScheduled.id] : occurrencesByDate.length
+  // Frise : tous les mois prévus si la durée est connue, sinon les mois passés + 2 à venir.
+  const stripCount = Math.max(occurrencesByDate.length, monthLimit ?? 0, (nextScheduled ? currentMonth : occurrencesByDate.length) + 2)
   // LRP-5 §19 — commandes non rattachées à une échéance identifiée : la toute première commande
   // d'un programme tout juste créé (occurrenceDate encore inconnue, voir
   // linkOrderToOccurrenceForConfirmation) ou une commande legacy jamais rattachée manuellement.
@@ -398,6 +454,33 @@ export default function RecurringProgramScreen() {
   const reactivationConfirmDisabled = reactivationMode === 'custom_date'
     ? !!customDateError
     : (reactivationMode === 'preserve_schedule' && preserveExceedsEnd) || (reactivationMode === 'fresh_start' && freshExceedsEnd)
+
+  // Produits : 1re commande (1er mois) et commande des mois suivants.
+  const sameProduct = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const firstOrder = [...orders].filter(o => !o.cancelled_at).sort((a, b) => a.order_date.localeCompare(b.order_date))[0] ?? null
+  const firstOrderLines = firstOrder ? hybridLinesFromItems(firstOrder, undefined) : []
+  const plannedLines = renewalLines.filter(l => l.name.trim())
+  const monthlyTotal = plannedLines.reduce((sum, l) => sum + (l.price ?? 0) * Math.max(1, l.qty), 0)
+  const programBrandMemory = programBrand?.first_month_products ?? []
+
+  function toggleFirstMonthOnly(line: OrderProduct) {
+    const isFirstOnly = !renewalLines.some(l => sameProduct(l.name, line.name))
+    if (isFirstOnly) {
+      setRenewalLines(prev => [...prev, { ...line, id: generateOrderItemId() }])
+      if (program?.brand_id) rememberFirstMonthProducts(program.brand_id, [], [line.name]).catch(e => console.error('[program.firstMonthMemory]', e))
+    } else {
+      setRenewalLines(prev => prev.filter(l => !sameProduct(l.name, line.name)))
+      if (program?.brand_id) rememberFirstMonthProducts(program.brand_id, [line.name]).catch(e => console.error('[program.firstMonthMemory]', e))
+    }
+    setRenewalDirty(true)
+    setRenewalLinesSaved(false)
+  }
+
+  function startOccurrenceEdit(occurrence: RecurringProgramOccurrence) {
+    const base = occurrence.products && occurrence.products.length > 0 ? occurrence.products : plannedLines
+    setOccurrenceDraft(base.map(l => ({ ...l, id: generateOrderItemId() })))
+    setEditingOccurrenceId(occurrence.id)
+  }
 
   const statusColor = program.status === 'active' ? { bg: colors.successLight, text: colors.success }
     : program.status === 'paused' ? { bg: colors.warningLight, text: colors.warning }
@@ -447,7 +530,28 @@ export default function RecurringProgramScreen() {
             <View style={[styles.statusPill, { backgroundColor: statusColor.bg }]}>
               <Text style={[styles.statusPillText, { color: statusColor.text }]}>{t(`lrp_statuses.${program.status}`)}</Text>
             </View>
+            <TouchableOpacity
+              style={styles.moreBtn}
+              onPress={e => setMenuAnchor({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })}
+              activeOpacity={0.75}
+              accessibilityLabel={t('followups.more_options')}
+            >
+              <Text style={styles.moreBtnText}>⋯</Text>
+            </TouchableOpacity>
           </View>
+          <AnchoredMenu
+            visible={!!menuAnchor}
+            width={310}
+            anchor={menuAnchor}
+            onClose={() => setMenuAnchor(null)}
+            items={[
+              { key: 'edit', label: `✏️ ${t('recurring_program.menu_edit')}`, onPress: () => { setMenuAnchor(null); openEditProgram() } },
+              ...(program.status === 'active' ? [{ key: 'pause', label: `⏸️ ${t('recurring_program.action_pause')}`, onPress: () => { setMenuAnchor(null); setPendingAction('pause') } }] : []),
+              ...(program.status === 'paused' || program.status === 'cancelled' ? [{ key: 'reactivate', label: `▶️ ${t('recurring_program.action_reactivate')}`, onPress: () => { setMenuAnchor(null); setReactivationMode('preserve_schedule'); setReactivationCustomDate(''); setPendingAction('reactivate') } }] : []),
+              ...(program.status !== 'cancelled' && program.status !== 'completed' ? [{ key: 'cancel', label: `✕ ${t('recurring_program.action_cancel')}`, danger: true, onPress: () => { setMenuAnchor(null); setPendingAction('cancel') } }] : []),
+              { key: 'delete', label: `🗑️ ${t('common.delete')}`, danger: true, onPress: () => { setMenuAnchor(null); setPendingAction(null); setDeleteWithOrders(false); setDeleteError(''); setConfirmDelete(true) } },
+            ]}
+          />
           {editingProgram && editValue ? (
             <View style={styles.editPanel}>
               <LrpProgramFields
@@ -498,154 +602,41 @@ export default function RecurringProgramScreen() {
                 <Text style={styles.nextOccurrence}>
                   {t('lrp.next_order_label')} {program.next_occurrence_date ? formatDate(program.next_occurrence_date, locale) : t('lrp.frequency_undefined')}
                   {daysUntilNext != null ? ` (${daysUntilNext >= 0 ? `J-${daysUntilNext}` : `J+${Math.abs(daysUntilNext)}`})` : ''}
+                  {monthlyTotal > 0 ? ` · ${monthlyTotal.toFixed(2)} €` : ''}
                 </Text>
               ) : null}
-
-              {/* PROGRAM-BRAND-1 — marque du programme, % de fidélité et notes. */}
-              <View style={styles.renewalBlock}>
-                <Text style={styles.renewalTitle}>{t('recurring_program.brand_title')}</Text>
-                {brands.length > 0 ? (
-                  <View style={styles.brandChips}>
-                    {brands.map(b => {
-                      const selected = program.brand_id === b.id
+              {occurrencesByDate.length > 0 ? (
+                <View style={styles.monthStripBlock}>
+                  <Text style={styles.monthStripTitle}>
+                    {t('recurring_program.month_progress', { current: currentMonth, done: confirmedOccurrenceCount })}
+                    {monthLimit ? ` · ${t('recurring_program.month_total', { total: monthLimit })}` : ` · ${t('recurring_program.month_no_end')}`}
+                  </Text>
+                  <View style={styles.monthStrip}>
+                    {Array.from({ length: Math.min(stripCount, 36) }, (_, i) => {
+                      const occ = occurrencesByDate[i]
+                      const state = !occ ? 'future'
+                        : occ.status === 'confirmed' ? 'done'
+                        : occ.status === 'skipped' ? 'skipped'
+                        : occ.id === nextScheduled?.id ? 'next' : 'future'
                       return (
-                        <TouchableOpacity
-                          key={b.id}
-                          style={[styles.brandChip, selected && styles.brandChipActive]}
-                          onPress={() => saveRenewalSettings({ brand_id: selected ? null : b.id })}
-                          disabled={savingRenewal}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: selected }}
-                          activeOpacity={0.8}
-                        >
-                          <BrandPill brand={b} size="sm" />
-                        </TouchableOpacity>
+                        <View key={i} style={[styles.monthDot, state === 'done' && styles.monthDotDone, state === 'next' && styles.monthDotNext, state === 'skipped' && styles.monthDotSkipped]}>
+                          <Text style={[styles.monthDotText, (state === 'done' || state === 'next') && styles.monthDotTextOn]}>
+                            {state === 'done' ? '✓' : state === 'skipped' ? '–' : i + 1}
+                          </Text>
+                        </View>
                       )
                     })}
-                  </View>
-                ) : (
-                  <Text style={styles.reactivationOptionHint}>{t('recurring_program.brand_none_hint')}</Text>
-                )}
-                <View style={styles.loyaltyRow}>
-                  <Text style={styles.reactivationOptionTitle}>{t('clients.fields.lrp_loyalty_percent')}</Text>
-                  <TextInput
-                    style={styles.loyaltyInput}
-                    value={loyaltyDraft}
-                    onChangeText={v => { setLoyaltyDraft(v.replace(/\D/g, '').slice(0, 3)); setLoyaltySaved(false) }}
-                    placeholder="0-100"
-                    placeholderTextColor={colors.textTertiary}
-                    keyboardType="number-pad"
-                    accessibilityLabel={t('clients.fields.lrp_loyalty_percent')}
-                  />
-                  <Text style={styles.reactivationOptionHint}>%</Text>
-                </View>
-                <TextInput
-                  style={styles.notesInput}
-                  value={notesDraft}
-                  onChangeText={v => { setNotesDraft(v); setLoyaltySaved(false) }}
-                  placeholder={t('clients.fields.loyalty_notes')}
-                  placeholderTextColor={colors.textTertiary}
-                  multiline
-                  accessibilityLabel={t('clients.fields.loyalty_notes')}
-                />
-                <View style={styles.loyaltyRow}>
-                  <TouchableOpacity style={styles.actionBtn} onPress={saveLoyalty} disabled={savingLoyalty} activeOpacity={0.75}>
-                    {savingLoyalty ? <ActivityIndicator size="small" color={colors.text} /> : <Text style={styles.actionBtnText}>{t('common.save')}</Text>}
-                  </TouchableOpacity>
-                  {loyaltySaved ? <Text style={styles.reactivationOptionHint}>✓ {t('recurring_program.saved')}</Text> : null}
-                </View>
-              </View>
-
-              {/* Commande type des échéances suivantes (ex. 1er mois avec test, puis prix normal). */}
-              <View style={styles.renewalBlock}>
-                <Text style={styles.renewalTitle}>{t('recurring_program.renewal_products_title')}</Text>
-                <Text style={styles.reactivationOptionHint}>{t('recurring_program.renewal_products_hint')}</Text>
-                <OrderProductLinesEditor lines={renewalLines} onChange={lines => { setRenewalLines(lines); setRenewalLinesSaved(false) }} />
-                <View style={styles.loyaltyRow}>
-                  <TouchableOpacity style={styles.actionBtn} onPress={saveRenewalLines} disabled={savingRenewalLines} activeOpacity={0.75}>
-                    {savingRenewalLines ? <ActivityIndicator size="small" color={colors.text} /> : <Text style={styles.actionBtnText}>{t('common.save')}</Text>}
-                  </TouchableOpacity>
-                  {renewalLinesSaved ? <Text style={styles.reactivationOptionHint}>✓ {t('recurring_program.saved')}</Text> : null}
-                  {renewalLinesError ? <Text style={[styles.reactivationOptionHint, { color: colors.danger }]}>{t('common.error')}</Text> : null}
-                </View>
-              </View>
-
-              {/* AUTO-RENEWAL-1 — qui gère le renouvellement : l'entreprise (automatique) ou moi. */}
-              <View style={styles.renewalBlock}>
-                <Text style={styles.renewalTitle}>{t('recurring_program.renewal_title')}</Text>
-                {(['company_auto', 'manual'] as RecurringRenewalMode[]).map(mode => {
-                  const selected = program.renewal_mode === mode
-                  return (
-                    <TouchableOpacity
-                      key={mode}
-                      style={[styles.reactivationOption, selected && styles.reactivationOptionActive]}
-                      onPress={() => { if (!selected) saveRenewalSettings({ renewal_mode: mode }) }}
-                      disabled={savingRenewal}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.radioDot, selected && styles.radioDotActive]} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.reactivationOptionTitle}>{t(`recurring_program.renewal_${mode}`)}</Text>
-                        <Text style={styles.reactivationOptionHint}>{t(`recurring_program.renewal_${mode}_hint`)}</Text>
+                    {!monthLimit ? (
+                      <View style={[styles.monthDot, styles.monthDotOpen]} accessibilityLabel={t('recurring_program.month_no_end')}>
+                        <Text style={styles.monthDotText}>…∞</Text>
                       </View>
-                    </TouchableOpacity>
-                  )
-                })}
-                {program.renewal_mode === 'company_auto' ? (
-                  <TouchableOpacity
-                    style={styles.checkinRow}
-                    onPress={() => saveRenewalSettings({ checkin_before_renewal: !program.checkin_before_renewal })}
-                    disabled={savingRenewal}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: program.checkin_before_renewal }}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.checkBox, program.checkin_before_renewal && styles.checkBoxOn]}>
-                      {program.checkin_before_renewal ? <Text style={styles.checkMark}>✓</Text> : null}
-                    </View>
-                    <Text style={styles.checkinText}>{t('recurring_program.checkin_before_renewal')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {savingRenewal ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-                {renewalError ? <Text style={styles.reactivationErrorText}>{renewalError}</Text> : null}
-              </View>
-
-              <View style={styles.actionsRow}>
-                {/* Demande utilisateur — "Modifier" déplacé du lien texte en haut de carte vers
-                    ce groupe de boutons, même design pilule que pause/réactiver/annuler plutôt
-                    qu'un simple lien isolé. */}
-                <TouchableOpacity style={styles.actionBtn} onPress={openEditProgram} activeOpacity={0.75}>
-                  <Text style={styles.actionBtnText}>{t('common.edit')}</Text>
-                </TouchableOpacity>
-                {program.status === 'active' ? (
-                  <TouchableOpacity style={styles.actionBtn} onPress={() => setPendingAction('pause')} activeOpacity={0.75}>
-                    <Text style={styles.actionBtnText}>{t('recurring_program.action_pause')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {(program.status === 'paused' || program.status === 'cancelled') ? (
-                  <TouchableOpacity
-                    style={styles.actionBtn}
-                    onPress={() => { setReactivationMode('preserve_schedule'); setReactivationCustomDate(''); setPendingAction('reactivate') }}
-                    activeOpacity={0.75}
-                  >
-                    <Text style={styles.actionBtnText}>{t('recurring_program.action_reactivate')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {program.status !== 'cancelled' && program.status !== 'completed' ? (
-                  <TouchableOpacity style={styles.actionBtnDanger} onPress={() => setPendingAction('cancel')} activeOpacity={0.75}>
-                    <Text style={styles.actionBtnDangerText}>{t('recurring_program.action_cancel')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                  style={styles.actionBtnDeleteOutline}
-                  onPress={() => { setPendingAction(null); setDeleteWithOrders(false); setDeleteError(''); setConfirmDelete(true) }}
-                  activeOpacity={0.75}
-                >
-                  <Text style={styles.actionBtnDangerText}>🗑 {t('common.delete')}</Text>
-                </TouchableOpacity>
-              </View>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+              <Text style={styles.lineSecondary}>
+                {program.renewal_mode === 'company_auto' ? t('recurring_program.renewal_company_auto') : t('recurring_program.renewal_manual')}
+              </Text>
 
               {confirmDelete ? (
                 <View style={styles.deleteConfirmBox}>
@@ -790,6 +781,52 @@ export default function RecurringProgramScreen() {
           ) : null}
         </View>
 
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>📦 {t('recurring_program.products_title')}</Text>
+
+          {firstOrder && firstOrderLines.length > 0 ? (
+            <View style={styles.firstMonthBox}>
+              <Text style={styles.renewalTitle}>
+                🧪 {t('recurring_program.first_month_title', { date: formatDate(firstOrder.order_date, locale) })}
+                {firstOrder.amount != null ? ` · ${firstOrder.amount.toFixed(2)} €` : ''}
+              </Text>
+              {firstOrderLines.map((line, i) => {
+                const firstOnly = !renewalLines.some(l => sameProduct(l.name, line.name))
+                return (
+                  <View key={i} style={styles.firstMonthRow}>
+                    <Text style={styles.firstMonthName} numberOfLines={1}>{line.name}</Text>
+                    <TouchableOpacity style={[styles.recurChip, firstOnly && styles.recurChipFirst]} onPress={() => toggleFirstMonthOnly(line)} activeOpacity={0.75}>
+                      <Text style={[styles.recurChipText, firstOnly && styles.recurChipTextFirst]}>
+                        {firstOnly ? `1️⃣ ${t('orders.first_month_only')}` : `🔁 ${t('orders.every_month')}`}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )
+              })}
+            </View>
+          ) : null}
+
+          <Text style={styles.renewalTitle}>
+            🔁 {t('recurring_program.next_months_title', { date: program.next_occurrence_date ? formatDate(program.next_occurrence_date, locale) : '—' })}
+          </Text>
+          {program.renewal_products == null ? (
+            <View style={styles.warnBox}>
+              <Text style={styles.warnText}>
+                ⚠️ {t('recurring_program.next_months_unset', { amount: firstOrder?.amount != null ? `${firstOrder.amount.toFixed(2)} €` : '—' })}
+              </Text>
+              <TouchableOpacity style={styles.warnBtn} onPress={saveRenewalLines} disabled={savingRenewalLines} activeOpacity={0.85}>
+                <Text style={styles.warnBtnText}>{t('recurring_program.next_months_confirm')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          <OrderProductLinesEditor lines={renewalLines} onChange={lines => { setRenewalLines(lines); setRenewalDirty(true); setRenewalLinesSaved(false) }} />
+          <View style={styles.loyaltyRow}>
+            {savingRenewalLines ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+            {renewalLinesSaved ? <Text style={styles.savedText}>✓ {t('recurring_program.saved')}</Text> : null}
+            {renewalLinesError ? <Text style={[styles.reactivationOptionHint, { color: colors.danger }]}>{t('common.error')}</Text> : null}
+          </View>
+        </View>
+
         <Text style={styles.sectionTitle}>{t('recurring_program.orders_section_title')}</Text>
 
         {/* LRP-5 §19/§21 — une ÉCHÉANCE (recurring_program_occurrences) n'est PAS une commande :
@@ -815,7 +852,14 @@ export default function RecurringProgramScreen() {
               return (
                 <View key={occurrence.id} style={styles.occurrenceCard}>
                   <View style={styles.occurrenceHeaderRow}>
-                    <Text style={styles.occurrenceDate}>{formatDate(occurrence.scheduled_date, locale)}</Text>
+                    <View style={styles.monthLabelRow}>
+                      <View style={styles.monthBadge}>
+                        <Text style={styles.monthBadgeText}>
+                          {t('recurring_program.month_n', { n: monthNumberById[occurrence.id] })}{monthLimit ? ` / ${monthLimit}` : ''}
+                        </Text>
+                      </View>
+                      <Text style={styles.occurrenceDate}>{formatDate(occurrence.scheduled_date, locale)}</Text>
+                    </View>
                     <View style={[styles.occurrenceStatusPill, { backgroundColor: occurrenceColors.bg }]}>
                       <Text style={[styles.occurrenceStatusPillText, { color: occurrenceColors.text }]}>
                         {t(`recurring_program.occurrence_status_${displayStatus}`)}
@@ -824,6 +868,46 @@ export default function RecurringProgramScreen() {
                   </View>
 
                   {inactiveHint ? <Text style={styles.occurrenceHint}>{inactiveHint}</Text> : null}
+
+                  {(displayStatus === 'scheduled' || displayStatus === 'due') && program.status === 'active' && linkedOrders.length === 0 ? (
+                    editingOccurrenceId === occurrence.id ? (
+                      <View style={styles.occurrenceEditor}>
+                        <Text style={styles.occurrenceHint}>{t('recurring_program.month_override_hint')}</Text>
+                        <OrderProductLinesEditor lines={occurrenceDraft} onChange={setOccurrenceDraft} />
+                        <View style={styles.actionsRow}>
+                          <TouchableOpacity style={styles.actionBtn} onPress={() => setEditingOccurrenceId(null)} activeOpacity={0.75}>
+                            <Text style={styles.actionBtnText}>{t('common.cancel')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={styles.actionBtnPrimary} onPress={() => saveOccurrenceProducts(occurrence.id, occurrenceDraft)} disabled={savingOccurrence} activeOpacity={0.85}>
+                            {savingOccurrence ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.actionBtnPrimaryText}>{t('common.save')}</Text>}
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={{ gap: 4 }}>
+                        {(() => {
+                          const planned = occurrence.products && occurrence.products.length > 0 ? occurrence.products : plannedLines
+                          const total = planned.reduce((sum, l) => sum + (l.price ?? 0) * Math.max(1, l.qty), 0)
+                          return planned.length > 0 ? (
+                            <Text style={styles.occurrenceHint}>
+                              {occurrence.products && occurrence.products.length > 0 ? `✏️ ${t('recurring_program.month_override_badge')} · ` : ''}
+                              {planned.map(l => l.name).join(' · ')}{total > 0 ? ` · ${total.toFixed(2)} €` : ''}
+                            </Text>
+                          ) : null
+                        })()}
+                        <View style={styles.occurrenceLinks}>
+                          <TouchableOpacity onPress={() => startOccurrenceEdit(occurrence)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                            <Text style={styles.addDetailsLink}>✏️ {t('recurring_program.month_override_edit')}</Text>
+                          </TouchableOpacity>
+                          {occurrence.products && occurrence.products.length > 0 ? (
+                            <TouchableOpacity onPress={() => saveOccurrenceProducts(occurrence.id, null)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                              <Text style={styles.revertLink}>↩ {t('recurring_program.month_override_reset')}</Text>
+                            </TouchableOpacity>
+                          ) : null}
+                        </View>
+                      </View>
+                    )
+                  ) : null}
 
                   {displayStatus === 'due' ? (
                     <>
@@ -902,6 +986,113 @@ export default function RecurringProgramScreen() {
             ) : null}
           </>
         )}
+        <View style={styles.card}>
+          <TouchableOpacity style={styles.settingsToggle} onPress={() => setSettingsOpen(v => !v)} activeOpacity={0.75}>
+            <Text style={styles.cardTitle}>⚙️ {t('recurring_program.settings_title')}</Text>
+            <Text style={styles.addDetailsLink}>{settingsOpen ? '▴' : '▾'}</Text>
+          </TouchableOpacity>
+          {settingsOpen ? (
+            <>
+            {/* PROGRAM-BRAND-1 — marque du programme, % de fidélité et notes. */}
+            <View style={styles.renewalBlock}>
+              <Text style={styles.renewalTitle}>{t('recurring_program.brand_title')}</Text>
+              {brands.length > 0 ? (
+                <View style={styles.brandChips}>
+                  {brands.map(b => {
+                    const selected = program.brand_id === b.id
+                    return (
+                      <TouchableOpacity
+                        key={b.id}
+                        style={[styles.brandChip, selected && styles.brandChipActive]}
+                        onPress={() => saveRenewalSettings({ brand_id: selected ? null : b.id })}
+                        disabled={savingRenewal}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: selected }}
+                        activeOpacity={0.8}
+                      >
+                        <BrandPill brand={b} size="sm" />
+                      </TouchableOpacity>
+                    )
+                  })}
+                </View>
+              ) : (
+                <Text style={styles.reactivationOptionHint}>{t('recurring_program.brand_none_hint')}</Text>
+              )}
+              <View style={styles.loyaltyRow}>
+                <Text style={styles.reactivationOptionTitle}>{t('clients.fields.lrp_loyalty_percent')}</Text>
+                <TextInput
+                  style={styles.loyaltyInput}
+                  value={loyaltyDraft}
+                  onChangeText={v => { setLoyaltyDraft(v.replace(/\D/g, '').slice(0, 3)); setLoyaltySaved(false) }}
+                  placeholder="0-100"
+                  placeholderTextColor={colors.textTertiary}
+                  keyboardType="number-pad"
+                  accessibilityLabel={t('clients.fields.lrp_loyalty_percent')}
+                />
+                <Text style={styles.reactivationOptionHint}>%</Text>
+              </View>
+              <TextInput
+                style={styles.notesInput}
+                value={notesDraft}
+                onChangeText={v => { setNotesDraft(v); setLoyaltySaved(false) }}
+                placeholder={t('clients.fields.loyalty_notes')}
+                placeholderTextColor={colors.textTertiary}
+                multiline
+                accessibilityLabel={t('clients.fields.loyalty_notes')}
+              />
+              <View style={styles.loyaltyRow}>
+                <TouchableOpacity style={styles.actionBtn} onPress={saveLoyalty} disabled={savingLoyalty} activeOpacity={0.75}>
+                  {savingLoyalty ? <ActivityIndicator size="small" color={colors.text} /> : <Text style={styles.actionBtnText}>{t('common.save')}</Text>}
+                </TouchableOpacity>
+                {loyaltySaved ? <Text style={styles.reactivationOptionHint}>✓ {t('recurring_program.saved')}</Text> : null}
+              </View>
+            </View>
+
+            {/* AUTO-RENEWAL-1 — qui gère le renouvellement : l'entreprise (automatique) ou moi. */}
+            <View style={styles.renewalBlock}>
+              <Text style={styles.renewalTitle}>{t('recurring_program.renewal_title')}</Text>
+              {(['company_auto', 'manual'] as RecurringRenewalMode[]).map(mode => {
+                const selected = program.renewal_mode === mode
+                return (
+                  <TouchableOpacity
+                    key={mode}
+                    style={[styles.reactivationOption, selected && styles.reactivationOptionActive]}
+                    onPress={() => { if (!selected) saveRenewalSettings({ renewal_mode: mode }) }}
+                    disabled={savingRenewal}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.radioDot, selected && styles.radioDotActive]} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.reactivationOptionTitle}>{t(`recurring_program.renewal_${mode}`)}</Text>
+                      <Text style={styles.reactivationOptionHint}>{t(`recurring_program.renewal_${mode}_hint`)}</Text>
+                    </View>
+                  </TouchableOpacity>
+                )
+              })}
+              {program.renewal_mode === 'company_auto' ? (
+                <TouchableOpacity
+                  style={styles.checkinRow}
+                  onPress={() => saveRenewalSettings({ checkin_before_renewal: !program.checkin_before_renewal })}
+                  disabled={savingRenewal}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: program.checkin_before_renewal }}
+                  activeOpacity={0.8}
+                >
+                  <View style={[styles.checkBox, program.checkin_before_renewal && styles.checkBoxOn]}>
+                    {program.checkin_before_renewal ? <Text style={styles.checkMark}>✓</Text> : null}
+                  </View>
+                  <Text style={styles.checkinText}>{t('recurring_program.checkin_before_renewal', { name: client?.full_name?.split(' ')[0] ?? '' })}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {savingRenewal ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+              {renewalError ? <Text style={styles.reactivationErrorText}>{renewalError}</Text> : null}
+            </View>
+
+            </>
+          ) : null}
+        </View>
       </ScrollView>
 
       {editingOrder ? (
@@ -985,6 +1176,39 @@ function makeStyles(colors: ThemeColors) {
     loyaltyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
     loyaltyInput: { width: 70, borderWidth: 1, borderColor: colors.border, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 7, fontSize: 13, fontFamily: fonts.body, color: colors.text, backgroundColor: colors.card, textAlign: 'right' },
     notesInput: { minHeight: 60, borderWidth: 1, borderColor: colors.border, borderRadius: 9, padding: 10, fontSize: 13, fontFamily: fonts.body, color: colors.text, backgroundColor: colors.card, textAlignVertical: 'top' },
+    cardTitle: { fontSize: 15, fontFamily: fonts.bold, color: colors.text },
+    monthLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    monthBadge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.primaryLight },
+    monthBadgeText: { fontSize: 12, fontFamily: fonts.bold, color: colors.primary },
+    monthStripBlock: { gap: 6, marginTop: 6 },
+    monthStripTitle: { fontSize: 13, fontFamily: fonts.semibold, color: colors.text },
+    monthStrip: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
+    monthDot: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bgDim, borderWidth: 1, borderColor: colors.border },
+    monthDotDone: { backgroundColor: colors.success, borderColor: colors.success },
+    monthDotNext: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
+    monthDotOpen: { width: 36, borderStyle: 'dashed' },
+    monthDotSkipped: { backgroundColor: colors.bgDim, borderColor: colors.textTertiary, borderStyle: 'dashed' },
+    monthDotText: { fontSize: 11, fontFamily: fonts.bold, color: colors.textSecondary },
+    monthDotTextOn: { color: colors.onPrimary },
+    moreBtn: { marginLeft: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    moreBtnText: { fontSize: 16, fontFamily: fonts.bold, color: colors.text, lineHeight: 20 },
+    firstMonthBox: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: 6 },
+    firstMonthRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    firstMonthName: { flex: 1, fontSize: 13.5, fontFamily: fonts.medium, color: colors.text },
+    recurChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    recurChipFirst: { borderColor: colors.warning, backgroundColor: colors.warningLight },
+    recurChipText: { fontSize: 11.5, fontFamily: fonts.semibold, color: colors.textSecondary },
+    recurChipTextFirst: { color: colors.warning },
+    warnBox: { gap: 8, padding: 12, borderRadius: 12, backgroundColor: colors.warningLight },
+    warnText: { fontSize: 13, fontFamily: fonts.medium, color: colors.text, lineHeight: 18 },
+    warnBtn: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: colors.warning },
+    warnBtnText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.onPrimary },
+    savedText: { fontSize: 12, fontFamily: fonts.medium, color: colors.success },
+    occurrenceEditor: { gap: 8, marginTop: 6 },
+    occurrenceLinks: { flexDirection: 'row', gap: 16, flexWrap: 'wrap' },
+    actionBtnPrimary: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.primaryAction },
+    actionBtnPrimaryText: { fontSize: 13.5, fontFamily: fonts.semibold, color: colors.onPrimary },
+    settingsToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     renewalBlock: { gap: 8, marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
     renewalTitle: { fontSize: 12, fontFamily: fonts.bold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5 },
     checkinRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },

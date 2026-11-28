@@ -13,10 +13,9 @@ import { settingsScreenOptions } from '@/features/settings/SettingsBackButton'
 import { useBrands } from '@/features/brands/useBrands'
 import { updateBrand } from '@/features/brands/brandService'
 import { BrandAvatar } from '@/features/brands/BrandPill'
-import { BRAND_ROLES, BRAND_ROLE_PRESETS, brandRoleLabel } from '@/features/brands/brandRoleLabels'
+import { BRAND_LABEL_ROLES, BRAND_ROLE_PRESETS, brandRoleLabel, recommendedBrandPreset } from '@/features/brands/brandRoleLabels'
 
 type Tab = 'general' | string
-type BrandPresetKey = keyof typeof BRAND_ROLE_PRESETS
 
 export default function LabelsSettingsScreen() {
   const { t } = useTranslation()
@@ -45,13 +44,13 @@ export default function LabelsSettingsScreen() {
     return null
   }, [labels])
 
-  const activeBrandPreset = useMemo((): BrandPresetKey | null => {
-    if (!brand) return null
-    for (const [key, preset] of Object.entries(BRAND_ROLE_PRESETS)) {
-      if (BRAND_ROLES.every(r => (brand.role_labels?.[r] ?? '') === preset[r])) return key as BrandPresetKey
-    }
-    return null
-  }, [brand])
+  // Vocabulaire conseillé pour CETTE marque uniquement (jamais celui d'une autre marque).
+  const brandPresetKey = brand ? recommendedBrandPreset(brand) : null
+  const brandPresetApplied = useMemo(() => {
+    if (!brand || !brandPresetKey) return false
+    const preset = BRAND_ROLE_PRESETS[brandPresetKey]
+    return BRAND_LABEL_ROLES.every(r => (brand.role_labels?.[r] ?? (r === 'prospect' ? preset.prospect : '')) === preset[r])
+  }, [brand, brandPresetKey])
 
   async function handleSave() {
     setSaving(true)
@@ -105,35 +104,28 @@ export default function LabelsSettingsScreen() {
         {brand ? (
           <>
             <Text style={styles.hint}>{t('settings.labels_brand_hint', { brand: brand.name })}</Text>
-            <Text style={styles.currentPreset}>
-              {t('settings.preset_current', {
-                name: activeBrandPreset ? t(`settings.preset_${activeBrandPreset}`) : t('settings.preset_custom'),
-              })}
-            </Text>
             <View style={styles.presetRow}>
-              {(Object.keys(BRAND_ROLE_PRESETS) as BrandPresetKey[]).map(key => {
-                const isActive = activeBrandPreset === key
-                return (
-                  <TouchableOpacity
-                    key={key}
-                    style={[styles.presetBtn, isActive && styles.presetBtnActive]}
-                    onPress={() => { setBrandDraft(BRAND_ROLE_PRESETS[key]); saveBrandLabels(BRAND_ROLE_PRESETS[key]) }}
-                    accessibilityState={{ selected: isActive }}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.presetText, isActive && { color: colors.success }]}>
-                      {isActive ? `✓ ${t(`settings.preset_${key}`)} · ${t('settings.preset_applied')}` : t(`settings.preset_${key}`)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
+              {brandPresetKey ? (
+                <TouchableOpacity
+                  style={[styles.presetBtn, brandPresetApplied && styles.presetBtnActive]}
+                  onPress={() => { setBrandDraft(BRAND_ROLE_PRESETS[brandPresetKey]); saveBrandLabels(BRAND_ROLE_PRESETS[brandPresetKey]) }}
+                  accessibilityState={{ selected: brandPresetApplied }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.presetText, brandPresetApplied && { color: colors.success }]}>
+                    {brandPresetApplied
+                      ? `✓ ${t('settings.brand_preset_recommended', { brand: brand.name })} · ${t('settings.preset_applied')}`
+                      : t('settings.brand_preset_recommended', { brand: brand.name })}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
               <TouchableOpacity style={styles.resetBtn} onPress={() => { setBrandDraft({}); saveBrandLabels({}) }} activeOpacity={0.8}>
                 <Text style={styles.resetText}>{t('settings.preset_reset')}</Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.card}>
-              {BRAND_ROLES.map((role, idx) => (
+              {BRAND_LABEL_ROLES.map((role, idx) => (
                 <View key={role} style={[styles.labelRow, idx > 0 && styles.labelRowBorder]}>
                   <Text style={styles.keyText}>{t(`brands.role_key_${role}`)}</Text>
                   <TextInput
@@ -152,15 +144,16 @@ export default function LabelsSettingsScreen() {
           </>
         ) : (
           <>
+            {brands.length > 0 ? <Text style={styles.hint}>{t('settings.labels_general_hint')}</Text> : null}
             {/* La sélection en cours est toujours écrite en clair (jamais seulement "Appliqué"). */}
-            <Text style={styles.currentPreset}>
+            {brands.length === 0 ? <Text style={styles.currentPreset}>
               {t('settings.preset_current', {
                 name: activePreset ? t(`settings.preset_${activePreset}`) : t('settings.preset_custom'),
               })}
-            </Text>
+            </Text> : null}
 
             <View style={styles.presetRow}>
-              {(['doterra', 'zinzino'] as ActivityType[]).map(type => {
+              {(brands.length === 0 ? ['doterra', 'zinzino'] as ActivityType[] : []).map(type => {
                 const isActive = activePreset === type
                 return (
                   <TouchableOpacity
@@ -184,7 +177,7 @@ export default function LabelsSettingsScreen() {
             <View style={styles.card}>
               {ROLE_KEYS.map((key, idx) => (
                 <View key={key} style={[styles.labelRow, idx > 0 && styles.labelRowBorder]}>
-                  <Text style={styles.keyText}>{key}</Text>
+                  <Text style={styles.keyText}>{t(`settings.role_key_${key}`)}</Text>
                   <TextInput
                     style={styles.input}
                     value={draft[key] ?? DEFAULT_ROLE_LABELS[key]}
@@ -220,7 +213,7 @@ function makeStyles(colors: ThemeColors) {
   card: { backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10 },
   labelRowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
-  keyText: { fontSize: 10, fontFamily: fonts.bold, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.5, width: 90, flexShrink: 0 },
+  keyText: { fontSize: 10, fontFamily: fonts.bold, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.5, width: 130, flexShrink: 0 },
   input: { flex: 1, fontSize: 14, fontFamily: fonts.medium, color: colors.text, backgroundColor: colors.bg, borderRadius: 8, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 10, paddingVertical: 8 },
   tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   tabBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },

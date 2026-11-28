@@ -14,7 +14,7 @@ import { updateClient } from '@/features/clients/clientService'
 import { BrandPill } from './BrandPill'
 import { updateClientBrandMemberNumber } from './brandService'
 import type { ClientBrandWithBrand } from './brandService'
-import { programTitleForBrand } from './programNaming'
+import { SubscriptionCard } from '@/features/clients/SubscriptionCard'
 
 interface Props {
   client: Client
@@ -64,30 +64,7 @@ export function BrandLoyaltySection({ client, links, programs, globalProgramName
   }
 
   const renderProgram = (program: RecurringProgram, brand: ClientBrandWithBrand['brand'] | null) => (
-    <TouchableOpacity
-      key={program.id}
-      style={styles.programRow}
-      onPress={() => router.push(`/(app)/recurring-programs/${program.id}` as any)}
-      activeOpacity={0.75}
-    >
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={styles.programTitle}>🔁 {programTitleForBrand(brand, globalProgramName, program.label)}</Text>
-        <Text style={styles.muted}>
-          {getLrpFrequencyLabel(program.frequency_value, program.frequency_unit, t)}
-          {program.status === 'active' && program.next_occurrence_date
-            ? ` · ${t('lrp.next_order_label')} ${formatDate(program.next_occurrence_date, locale)}`
-            : ` · ${t(`lrp_statuses.${program.status}`)}`}
-        </Text>
-        {program.loyalty_percent != null || program.notes ? (
-          <Text style={styles.muted} numberOfLines={2}>
-            {program.loyalty_percent != null ? `${t('clients.fields.lrp_loyalty_percent')} : ${program.loyalty_percent} %` : ''}
-            {program.loyalty_percent != null && program.notes ? ' · ' : ''}
-            {program.notes ?? ''}
-          </Text>
-        ) : null}
-      </View>
-      <Text style={styles.link}>{t('recurring_program.view_link')}</Text>
-    </TouchableOpacity>
+    <SubscriptionCard key={program.id} program={program} brand={brand} />
   )
 
   return (

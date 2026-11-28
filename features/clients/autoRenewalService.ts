@@ -6,7 +6,7 @@ import i18n from '@/shared/i18n'
 import type { OrderListItem, RecurringProgram, RecurringProgramOccurrence } from '@/shared/lib/types'
 import { createOrder, deleteOrder, getOrdersByRecurringProgram, updateOrderRecurringProgram, computeOrderProductName, computeOrderProductsTotal } from '@/features/orders/orderService'
 import { fetchOrderItems, hybridLinesFromItems } from '@/features/orders/orderItemService'
-import { ensureOccurrenceAt, confirmOccurrence } from './recurringOccurrenceService'
+import { ensureOccurrenceAt, confirmOccurrence, fetchOccurrenceProducts } from './recurringOccurrenceService'
 import { isProgramEligibleForNextOccurrence } from './recurringProgramService'
 
 // Un programme oublié longtemps ne doit jamais générer une avalanche de commandes d'un coup.
@@ -39,7 +39,8 @@ async function copyOrderForOccurrence(userId: string, program: RecurringProgram,
   if (orders.some(o => o.recurring_occurrence_id === occurrence.id)) return
   const template = pickTemplateOrder(orders)
 
-  const renewalProducts = (program.renewal_products ?? []).filter(line => line.name?.trim())
+  const occurrenceProducts = await fetchOccurrenceProducts(occurrence.id)
+  const renewalProducts = (occurrenceProducts ?? program.renewal_products ?? []).filter(line => line.name?.trim())
   if (renewalProducts.length > 0) {
     const products = renewalProducts.map(line => ({ product_id: line.product_id, name: line.name, qty: Math.max(1, line.qty), price: line.price }))
     const result = await createOrder(userId, {

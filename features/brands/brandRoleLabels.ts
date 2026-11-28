@@ -5,6 +5,8 @@ import { ROLE_PRESETS } from '@/shared/lib/types'
 // Rôles dont le libellé se personnalise par marque (Mes libellés).
 export type BrandLabelRole = Exclude<BrandNetworkRole, 'prospect'>
 export const BRAND_ROLES: BrandLabelRole[] = ['customer', 'partner', 'leader']
+// Libellés personnalisables par marque dans Mes libellés (Prospect compris).
+export const BRAND_LABEL_ROLES: BrandNetworkRole[] = ['prospect', 'customer', 'partner', 'leader']
 // Statuts proposés dans une marque (fiche, Modifier, Ses marques).
 export const BRAND_STATUSES: BrandNetworkRole[] = ['prospect', 'customer', 'partner', 'leader']
 
@@ -33,7 +35,15 @@ export function brandRoleLabel(
   return brand?.role_labels?.[role]?.trim() || getRoleLabel(GENERAL_ROLE[role])
 }
 
-export const BRAND_ROLE_PRESETS: Record<'doterra' | 'zinzino', Record<BrandLabelRole, string>> = {
-  doterra: { customer: 'Client', partner: ROLE_PRESETS.doterra!.distributor!, leader: ROLE_PRESETS.doterra!.leader! },
-  zinzino: { customer: 'Client', partner: ROLE_PRESETS.zinzino!.distributor!, leader: ROLE_PRESETS.zinzino!.leader! },
+export const BRAND_ROLE_PRESETS: Record<'doterra' | 'zinzino', Record<BrandNetworkRole, string>> = {
+  doterra: { prospect: 'Prospect', customer: 'Client', partner: ROLE_PRESETS.doterra!.distributor!, leader: ROLE_PRESETS.doterra!.leader! },
+  zinzino: { prospect: 'Prospect', customer: 'Client', partner: ROLE_PRESETS.zinzino!.distributor!, leader: ROLE_PRESETS.zinzino!.leader! },
+}
+
+// Vocabulaire conseillé connu pour une marque, d'après son nom (aucun pour une autre marque).
+export function recommendedBrandPreset(brand: Pick<Brand, 'name' | 'normalized_name'>): keyof typeof BRAND_ROLE_PRESETS | null {
+  const key = (brand.normalized_name || brand.name).toLowerCase().replace(/[^a-z]/g, '')
+  if (key.includes('doterra')) return 'doterra'
+  if (key.includes('zinzino')) return 'zinzino'
+  return null
 }

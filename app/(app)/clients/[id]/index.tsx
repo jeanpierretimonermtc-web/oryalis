@@ -19,6 +19,7 @@ import { FollowupCompletionModal } from '@/features/followups/FollowupCompletion
 import { FollowupActionFlow, awaitingReplyLabel, followupActionKind, followupActionLabel } from '@/features/followups/FollowupActionFlow'
 import { useCareJourney } from '@/features/care/useCareJourney'
 import { CareJourneyCard } from '@/features/care/CareJourneyCard'
+import { CareStepSheet } from '@/features/care/CareStepSheet'
 import { ContactSynthesis } from '@/features/clients/ContactSynthesis'
 import { ContactExpectationsCard } from '@/features/clients/ContactExpectationsCard'
 import { ContactSensitiveCard } from '@/features/clients/ContactSensitiveCard'
@@ -471,6 +472,7 @@ export default function ClientDetailScreen() {
   // second chemin de clôture direct pour cette action.
   const [completingFollowup, setCompletingFollowup] = useState<Followup | null>(null)
   const [actingFollowup, setActingFollowup] = useState<Followup | null>(null)
+  const [sheetFollowupId, setSheetFollowupId] = useState<string | null>(null)
   const [suiviTaskFormOpen, setSuiviTaskFormOpen] = useState(false)
   const [suiviTaskTitle, setSuiviTaskTitle] = useState('')
   const [suiviTaskDays, setSuiviTaskDays] = useState('2')
@@ -533,7 +535,10 @@ export default function ClientDetailScreen() {
   const [photoUrlDraft, setPhotoUrlDraft]   = useState('')
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
   const [gravatarFailed, setGravatarFailed] = useState(false)
-  const { isModuleActive, getRoleLabel, getPipelineStageLabel, getLrpName, profile: businessProfile } = useAppConfig()
+  // Photo enregistrée par lien mais illisible : repli sur Gravatar puis sur les initiales.
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null)
+  const [checkingPhotoUrl, setCheckingPhotoUrl] = useState(false)
+  const { isModuleActive, getRoleLabel, getPipelineStageLabel, getLrpName, profile: businessProfile, getAutomationDelay } = useAppConfig()
   const showBrandName = businessProfile.activity_type === 'multi'
   const locale = i18n.language === 'fr' ? 'fr-FR' : 'en-US'
   const { width: screenW, height: screenH } = useWindowDimensions()
@@ -974,10 +979,17 @@ export default function ClientDetailScreen() {
   }
 
   async function saveAvatarUrl() {
-    if (!photoUrlDraft.trim()) return
+    const url = photoUrlDraft.trim()
+    if (!url) return
     setActionError(null)
+    if (!/^https?:\/\//i.test(url)) { setActionError(t('clients.photo_url_not_image')); return }
+    // Le lien doit mener directement à une image (pas à une page web qui en contient une).
+    setCheckingPhotoUrl(true)
+    const isImage = await new Promise<boolean>(resolve => Image.getSize(url, () => resolve(true), () => resolve(false)))
+    setCheckingPhotoUrl(false)
+    if (!isImage) { setActionError(t('clients.photo_url_not_image')); return }
     try {
-      await updateClient(id, { avatar_url: photoUrlDraft.trim() })
+      await updateClient(id, { avatar_url: url })
       await refresh()
       setShowPhotoUrl(false)
       setPhotoUrlDraft('')
@@ -999,7 +1011,8 @@ export default function ClientDetailScreen() {
   // les pastilles de rôle du hero (getRoleColors/getPrimaryRole).
   const roleColor = getRoleColors(getPrimaryRole(client.contact_role), colors)
   // Ordre de priorité de la photo : upload manuel → Gravatar (si un email existe) → initiales.
-  const heroPhotoUrl = client.avatar_url ?? (client.email && !gravatarFailed ? gravatarUrl(client.email) : null)
+  const usableAvatarUrl = client.avatar_url && client.avatar_url !== failedAvatarUrl ? client.avatar_url : null
+  const heroPhotoUrl = usableAvatarUrl ?? (client.email && !gravatarFailed ? gravatarUrl(client.email) : null)
 
   // Signal explicable (décision #6 de la refonte) : plus de score numérique brut —
   // seule la température la plus chaude relevée en relance est affichée, en clair.
@@ -1152,11 +1165,8 @@ export default function ClientDetailScreen() {
       const occurrenceStatusLabel = t(`recurring_program.occurrence_status_${deriveOccurrenceDisplayStatus(
         { status: 'scheduled', scheduled_date: program.next_occurrence_date as string }, program.status, todayIso,
       )}`)
-      upcomingItems.push({
-        key: `lrp-${program.id}`, kind: 'lrp', categoryLabel: programLabel,
-        title: occurrenceStatusLabel, date: program.next_occurrence_date as string,
-        onPress: () => router.push(`/(app)/recurring-programs/${program.id}` as any),
-      })
+      // Les abonnements s'affichent désormais dans la carte Commandes de la Synthèse.
+      void programLabel; void occurrenceStatusLabel
     }
   }
 
@@ -1300,7 +1310,7 @@ export default function ClientDetailScreen() {
       channel: f.action_type,
       isNext: isCurrentNextAction('followup', f.id),
       action: kind ? { label: followupActionLabel(f, t), onPress: () => setActingFollowup(f) } : null,
-      onOpen: () => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`),
+      onOpen: () => setSheetFollowupId(f.id),
     })
   }
   for (const tk of activeClientTaskItems) {
@@ -1575,7 +1585,7 @@ export default function ClientDetailScreen() {
                     <Image
                       source={{ uri: heroPhotoUrl }}
                       style={styles.avatarRingImg}
-                      onError={() => { if (!client.avatar_url) setGravatarFailed(true) }}
+                      onError={() => { if (usableAvatarUrl) setFailedAvatarUrl(usableAvatarUrl); else setGravatarFailed(true) }}
                     />
                   </View>
                 ) : (
@@ -1872,7 +1882,7 @@ export default function ClientDetailScreen() {
                     {actionBusy
                       ? <ActivityIndicator size="small" color="#fff" />
                       : <Text style={nextFollowupKind ? [styles.nextActionBtnSecondaryText, { color: nextActionBtnColor }] : styles.nextActionBtnPrimaryText}>
-                          {client.next_action_source === 'appointment' ? t('clients.finish_action_debrief') : t('clients.finish_action')}
+                          {client.next_action_source === 'appointment' ? t('clients.finish_action_debrief') : client.next_action_source === 'followup' ? `✓ ${t('care.done')}` : t('clients.finish_action')}
                         </Text>}
                   </TouchableOpacity>
                   ) : null}
@@ -1882,7 +1892,7 @@ export default function ClientDetailScreen() {
                     onPress={openReschedule}
                     activeOpacity={0.85}
                   >
-                    <Text style={[styles.nextActionBtnSecondaryText, { color: nextActionBtnColor }]}>{t('clients.postpone_action')}</Text>
+                    <Text style={[styles.nextActionBtnSecondaryText, { color: nextActionBtnColor }]}>{client.next_action_source === 'followup' ? t('care.step_move') : t('clients.postpone_action')}</Text>
                   </TouchableOpacity>
                 </View>
                 </>
@@ -1971,6 +1981,7 @@ export default function ClientDetailScreen() {
             onCompleteStep={setCompletingFollowup}
             onChanged={() => { refreshCare(); refresh(); refreshFollowups() }}
             nextActionFollowupId={client.next_action_source === 'followup' ? client.next_action_source_id : null}
+            onSendStep={setActingFollowup}
           />
 
           {/* ── Actions rapides — menu "+" (ACTION-2 / ACTION-2.1 / UI-POPOVER-2.1) ─── */}
@@ -2091,8 +2102,9 @@ export default function ClientDetailScreen() {
                 {actionError && (
                   <Text style={styles.photoUrlError}>{actionError}</Text>
                 )}
-                <TouchableOpacity style={styles.photoUrlSaveBtn} onPress={saveAvatarUrl} activeOpacity={0.85}>
-                  <Text style={styles.photoUrlSaveBtnText}>{t('common.save')}</Text>
+                <Text style={styles.photoUrlHint}>{t('clients.photo_url_hint')}</Text>
+                <TouchableOpacity style={styles.photoUrlSaveBtn} onPress={saveAvatarUrl} disabled={checkingPhotoUrl} activeOpacity={0.85}>
+                  {checkingPhotoUrl ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Text style={styles.photoUrlSaveBtnText}>{t('common.save')}</Text>}
                 </TouchableOpacity>
               </View>
             </TouchableOpacity>
@@ -2186,6 +2198,8 @@ export default function ClientDetailScreen() {
                 onPlanAppointment={() => router.push(`/(app)/appointments/new?clientId=${id}&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
                 onAddNote={() => setActiveTab('chrono')}
                 onOpenHistory={() => setActiveTab('chrono')}
+                onOpenProgram={programId => router.push(`/(app)/recurring-programs/${programId}` as any)}
+                runoutDays={getAutomationDelay('ord_runout', 25)}
                 upcoming={upcomingItems.length > 0 ? (
                   <View style={styles.card}>
                     <View style={styles.cardHeader}>
@@ -2867,6 +2881,23 @@ export default function ClientDetailScreen() {
         />
       )}
 
+      {(() => {
+        const sheetStep = sheetFollowupId ? followups.find(x => x.id === sheetFollowupId) ?? null : null
+        if (!sheetStep) return null
+        const careIndex = sheetStep.care_journey_id ? careSteps.findIndex(s => s.id === sheetStep.id) : -1
+        return (
+          <CareStepSheet
+            step={sheetStep}
+            position={careIndex >= 0 ? careIndex + 1 : undefined}
+            total={careIndex >= 0 ? careSteps.length : undefined}
+            onClose={() => setSheetFollowupId(null)}
+            onChanged={() => { refresh(); refreshFollowups(); refreshCare() }}
+            onSend={setActingFollowup}
+            onDone={setCompletingFollowup}
+            contact={client}
+          />
+        )
+      })()}
       {actingFollowup && (
         <FollowupActionFlow
           followup={actingFollowup}
@@ -3092,6 +3123,7 @@ function makeStyles(colors: ThemeColors) {
   // ── Photo de contact (feuilles inférieures) ─────────────────────────────────
   photoSheetTitle:   { fontSize: 15, fontFamily: fonts.semibold, color: colors.text, textAlign: 'center', marginBottom: 6 },
   photoUrlInput:     { backgroundColor: colors.bgDim, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, fontFamily: fonts.body, color: colors.text, marginTop: 4, marginBottom: 12 },
+  photoUrlHint: { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary, lineHeight: 17, marginBottom: 8 },
   photoUrlError:       { fontSize: 12, fontFamily: fonts.medium, color: colors.danger, marginTop: -6, marginBottom: 12 },
   photoUrlSaveBtn:     { backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   photoUrlSaveBtnText: { fontSize: 15, fontFamily: fonts.semibold, color: '#fff' },

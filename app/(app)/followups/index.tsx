@@ -7,6 +7,7 @@ import { usePendingFollowups } from '@/features/followups/useFollowups'
 import { computeFollowupPriority } from '@/features/followups/followupService'
 import { FollowupCompletionModal } from '@/features/followups/FollowupCompletionModal'
 import { FollowupActionFlow, FollowupActionRow } from '@/features/followups/FollowupActionFlow'
+import { CareStepSheet } from '@/features/care/CareStepSheet'
 import { OpenActionLink } from '@/shared/components/ui/OpenActionLink'
 import { CompleteToggle } from '@/shared/components/ui/CompleteToggle'
 import { useFollowupBadge } from '@/features/notifications/useNotifications'
@@ -57,12 +58,13 @@ function getTabConfig(colors: ThemeColors): Record<Tab, { labelKey: string; acce
 
 // ── FollowupCard ──────────────────────────────────────────────────────────────
 
-function FollowupCard({ f, today, onRequestDone, onRequestAction, origin }: {
+function FollowupCard({ f, today, onRequestDone, onRequestAction, onRequestSheet, origin }: {
   origin?: FollowupOrigin
   f: FollowupWithClient & { _score: number }
   today: string
   onRequestDone: () => void
   onRequestAction: () => void
+  onRequestSheet: () => void
 }) {
   const { t } = useTranslation()
   const { colors } = useTheme()
@@ -135,21 +137,10 @@ function FollowupCard({ f, today, onRequestDone, onRequestAction, origin }: {
           </View>
         </TouchableOpacity>
 
-        {/* UI-AFFORDANCE-1.2 — action métier explicite (jamais un simple carré ambigu) ; cette
-            page ne liste que des relances actives (usePendingFollowups filtre done=false), donc
-            toujours l'état "Terminer", jamais "Terminée" ici. */}
-        <CompleteToggle
-          done={false}
-          onPress={f.awaiting_reply_since ? onRequestAction : onRequestDone}
-          activeLabel={t('clients.finish_action')}
-          doneLabel={t('followups.done')}
-          accentColor={isOverdue ? colors.danger : colors.primary}
-          accessibilityLabel={`${t('clients.finish_action')} — ${f.client?.full_name ?? ''}`}
-        />
       </View>
 
-      {/* ── Reste de la carte (titre/produit/méta), même zone ouvrable qu'avant ── */}
-      <TouchableOpacity onPress={goToContact} activeOpacity={0.75}>
+      {/* ── Reste de la carte : ouvre la fiche détaillée de la relance ── */}
+      <TouchableOpacity onPress={onRequestSheet} activeOpacity={0.75}>
         {/* ── Row 2 : task title ── */}
         {(f.title ?? f.content) ? (
           <Text style={styles.taskTitle} numberOfLines={2}>{f.title ?? f.content}</Text>
@@ -182,13 +173,19 @@ function FollowupCard({ f, today, onRequestDone, onRequestAction, origin }: {
           <Text style={styles.createdText}>{t('followups.created_days', { days: daysOld })}</Text>
           {/* UI-AFFORDANCE-1 — toute cette zone navigue déjà vers la fiche Relances du contact
               au clic : décoratif (interactive=false), jamais un second déclencheur. */}
-          <OpenActionLink label={t('common.open')} interactive={false} style={styles.openLink} />
+          <OpenActionLink label={t('followups.details')} interactive={false} style={styles.openLink} />
         </View>
       </TouchableOpacity>
       <View style={styles.originRow}>
         <FollowupOriginLine origin={origin} returnTo="/(app)/followups" />
       </View>
-      <FollowupActionRow followup={f} name={f.client?.first_name ?? f.client?.full_name ?? ''} onPress={onRequestAction} />
+      <FollowupActionRow
+        followup={f}
+        name={f.client?.first_name ?? f.client?.full_name ?? ''}
+        onPress={onRequestAction}
+        onDone={f.awaiting_reply_since ? onRequestAction : onRequestDone}
+        onMore={onRequestSheet}
+      />
     </View>
   )
 }
@@ -202,6 +199,7 @@ export default function FollowupsScreen() {
   const TAB_CONFIG = useMemo(() => getTabConfig(colors), [colors])
   const { session } = useAuth()
   const { followups, loading, refresh } = usePendingFollowups()
+  const [sheetFollowupId, setSheetFollowupId] = useState<string | null>(null)
   const origins = useFollowupOrigins(followups)
   const [activeTab, setActiveTab] = useState<Tab>('overdue')
   const { width } = useWindowDimensions()
@@ -228,6 +226,8 @@ export default function FollowupsScreen() {
 
   const sections = { overdue, today: dueToday, upcoming }
   const displayed = sections[activeTab]
+  // Relue dans la liste à chaque rafraîchissement : la fiche reflète toujours la relance à jour.
+  const sheetFollowup = sheetFollowupId ? scored.find(f => f.id === sheetFollowupId) ?? null : null
 
   const tabs: Tab[] = ['overdue', 'today', 'upcoming']
   const counts = { overdue: overdue.length, today: dueToday.length, upcoming: upcoming.length }
@@ -286,6 +286,7 @@ export default function FollowupsScreen() {
                     origin={origins.get(item.id)}
                     onRequestDone={() => setCompletingFollowup(item)}
                     onRequestAction={() => setActingFollowup(item)}
+                    onRequestSheet={() => setSheetFollowupId(item.id)}
                   />
                 )}
                 ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
@@ -312,6 +313,16 @@ export default function FollowupsScreen() {
           userId={session?.user.id ?? ''}
           onClose={() => setCompletingFollowup(null)}
           onSaved={() => { setCompletingFollowup(null); refresh() }}
+        />
+      )}
+      {sheetFollowup && (
+        <CareStepSheet
+          step={sheetFollowup}
+          contact={sheetFollowup.client}
+          onClose={() => setSheetFollowupId(null)}
+          onChanged={refresh}
+          onSend={step => setActingFollowup(step as FollowupWithClient & { _score: number })}
+          onDone={step => setCompletingFollowup(step as FollowupWithClient & { _score: number })}
         />
       )}
       {actingFollowup && (

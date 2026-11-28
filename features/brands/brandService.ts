@@ -210,3 +210,19 @@ export async function updateClientBrandMemberNumber(id: string, memberNumber: st
     .eq('id', id)
   if (error) throw error
 }
+
+// Retient (add) ou oublie (remove) des produits « 1er mois seulement » pour une marque ;
+// comparaison sans tenir compte des majuscules.
+export async function rememberFirstMonthProducts(brandId: string, add: string[], remove: string[] = []): Promise<void> {
+  const { data, error } = await supabase.from('brands').select('*').eq('id', brandId).maybeSingle()
+  if (error) throw error
+  if (!data) return
+  const current: string[] = ((data as { first_month_products?: string[] }).first_month_products ?? [])
+  const key = (s: string) => s.trim().toLowerCase()
+  const removeKeys = new Set(remove.map(key))
+  const next = current.filter(n => !removeKeys.has(key(n)))
+  for (const name of add) if (name.trim() && !next.some(n => key(n) === key(name))) next.push(name.trim())
+  if (next.length === current.length && next.every((n, i) => n === current[i])) return
+  const { error: updateError } = await supabase.from('brands').update({ first_month_products: next.slice(0, 200) }).eq('id', brandId)
+  if (updateError) throw updateError
+}

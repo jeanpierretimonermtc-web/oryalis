@@ -7,20 +7,19 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { useNetworkTree } from '@/features/network/useNetwork'
 import { useUpline } from '@/features/network/useUpline'
 import { useAppConfig } from '@/features/settings/AppConfigProvider'
+import { useProfileData } from '@/features/settings/useProfileData'
 import { MessageModal } from '@/shared/components/ui/MessageModal'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import type { ThemeColors } from '@/shared/theme/colors'
 import { fonts } from '@/shared/theme/fonts'
 import type { NetworkNode, Client } from '@/shared/lib/types'
-import { getRoleColors, getPrimaryRole } from '@/shared/theme/roleColors'
-import { getDaysUntilLrp } from '@/features/clients/clientService'
 import { NetworkOrgChart, isPartnerNode } from '@/features/network/NetworkOrgChart'
+import { NetworkList } from '@/features/network/NetworkList'
+import { brandPalette } from '@/features/brands/brandColors'
 import type { BrandNetwork } from '@/features/network/networkService'
 import { BrandAvatar } from '@/features/brands/BrandPill'
 import { brandRoleLabel } from '@/features/brands/brandRoleLabels'
-import type { Brand } from '@/shared/lib/types'
 
-const INDENT = 22
 
 type RoleFilter = 'all' | 'network' | 'customers'
 type ViewMode = 'tree' | 'list'
@@ -28,25 +27,6 @@ const VIEW_MODE_KEY = 'oryalis.networkViewMode'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function activityColor(updatedAt: string | null, colors: ThemeColors): string {
-  if (!updatedAt) return colors.textTertiary
-  const days = Math.floor((Date.now() - new Date(updatedAt).getTime()) / 86400000)
-  if (days < 15) return colors.success
-  if (days < 30) return colors.warning
-  return colors.danger
-}
-
-// DFS flatten en sautant les enfants des nœuds collapsed
-function flattenVisible(nodes: NetworkNode[], collapsed: Set<string>): NetworkNode[] {
-  const result: NetworkNode[] = []
-  for (const node of nodes) {
-    result.push(node)
-    if (!collapsed.has(node.id) && node.children.length > 0) {
-      result.push(...flattenVisible(node.children, collapsed))
-    }
-  }
-  return result
-}
 
 function filterTree(nodes: NetworkNode[], filter: RoleFilter): NetworkNode[] {
   if (filter === 'all') return nodes
@@ -60,104 +40,6 @@ function filterTree(nodes: NetworkNode[], filter: RoleFilter): NetworkNode[] {
       if (filter === 'customers') return !isPartnerNode(node)
       return true
     })
-}
-
-// ── NodeRow ───────────────────────────────────────────────────────────────────
-
-interface NodeRowProps {
-  brand?:     Brand | null
-  node:       NetworkNode
-  collapsed:  Set<string>
-  onToggle:   (id: string) => void
-  onMessage:  (node: NetworkNode) => void
-}
-
-function NodeRow({ node, collapsed, onToggle, onMessage, brand = null }: NodeRowProps) {
-  const { t } = useTranslation()
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
-  const { getRoleLabel, getLrpName, isModuleActive } = useAppConfig()
-
-  const rp          = getRoleColors(getPrimaryRole(node.contact_role), colors)
-  const dot         = activityColor(node.updated_at, colors)
-  const isNetwork   = node.contact_role.includes('distributor') || node.contact_role.includes('leader')
-  const hasChildren = node.children.length > 0
-  const isCollapsed = collapsed.has(node.id)
-  // LRP-4 — activeProgramId/nextOccurrenceDate viennent de recurring_programs (déjà filtré
-  // status='active' côté service, voir networkService.fetchActiveProgramsByClientId) : un
-  // programme paused/cancelled/completed, ou le module renewals_lrp désactivé, ne doit plus
-  // jamais afficher de badge d'alerte réseau — même règle que LRP-2 sur le nouveau modèle.
-  const lrpProgramActive = isModuleActive('renewals_lrp') && node.activeProgramId != null && node.nextOccurrenceDate != null
-  const lrpDays     = lrpProgramActive ? getDaysUntilLrp(node.nextOccurrenceDate as string) : null
-  const lrpAlert    = lrpDays !== null && lrpDays <= 7
-
-  return (
-    <TouchableOpacity
-      style={[styles.row, { paddingLeft: 16 + node.level * INDENT }]}
-      onPress={() => hasChildren ? onToggle(node.id) : router.push(`/(app)/clients/${node.id}` as any)}
-      onLongPress={() => router.push(`/(app)/clients/${node.id}` as any)}
-      activeOpacity={0.75}
-      delayLongPress={300}
-    >
-      {/* Connector line */}
-      {node.level > 0 && (
-        <View style={[styles.connector, { left: 16 + (node.level - 1) * INDENT + 9 }]} />
-      )}
-
-      {/* Expand / collapse chevron OR activity dot */}
-      {hasChildren ? (
-        <View style={[styles.chevronWrap, { backgroundColor: isNetwork ? colors.primaryLight : colors.bgDim }]}>
-          <Text style={[styles.chevron, { color: isNetwork ? colors.primary : colors.textSecondary }]}>
-            {isCollapsed ? '▶' : '▼'}
-          </Text>
-        </View>
-      ) : (
-        <View style={[styles.dot, { backgroundColor: dot }]} />
-      )}
-
-      {/* Name */}
-      <Text style={[styles.name, isNetwork && styles.nameStrong]} numberOfLines={1}>
-        {node.full_name}
-      </Text>
-
-      {/* LRP alert badge */}
-      {lrpAlert && (
-        <View style={[styles.lrpBadge, { backgroundColor: lrpDays! <= 3 ? colors.dangerLight : colors.warningLight }]}>
-          <Text style={[styles.lrpText, { color: lrpDays! <= 3 ? colors.danger : colors.warning }]}>
-            {getLrpName()} {lrpDays}j
-          </Text>
-        </View>
-      )}
-
-      {/* Children count when collapsed */}
-      {hasChildren && isCollapsed && (
-        <View style={[styles.countChip, { backgroundColor: colors.bgDim }]}>
-          <Text style={[styles.countText, { color: colors.textSecondary }]}>
-            {t('network.children_count', { n: node.children.length })}
-          </Text>
-        </View>
-      )}
-
-      {/* Role badge */}
-      <View style={[styles.roleBadge, { backgroundColor: rp.bg }]}>
-        <Text style={[styles.roleText, { color: rp.text }]}>
-          {node.networkRole && brand
-            ? brandRoleLabel(brand, node.networkRole, getRoleLabel)
-            : node.contact_role.map(r => getRoleLabel(r)).join(' · ')}
-        </Text>
-      </View>
-
-      {/* Message quick action */}
-      <TouchableOpacity
-        style={styles.msgBtn}
-        onPress={() => onMessage(node)}
-        hitSlop={8}
-        activeOpacity={0.7}
-      >
-        <Text style={styles.msgIcon}>💬</Text>
-      </TouchableOpacity>
-    </TouchableOpacity>
-  )
 }
 
 // ── Screen ────────────────────────────────────────────────────────────────────
@@ -188,7 +70,6 @@ export default function NetworkScreen() {
     reloadUpline()
   }, [reload, reloadUpline]))
 
-  const [collapsed,     setCollapsed]     = useState<Set<string>>(new Set())
   const [roleFilter,    setRoleFilter]    = useState<RoleFilter>('all')
   const [brandTab,      setBrandTab]      = useState<BrandTab>('all')
   const [messageTarget, setMessageTarget] = useState<NetworkNode | null>(null)
@@ -203,16 +84,10 @@ export default function NetworkScreen() {
     AsyncStorage.setItem(VIEW_MODE_KEY, mode).catch(() => {})
   }
 
+  const { getRoleLabel } = useAppConfig()
+  const { data: profileData } = useProfileData()
   const advisorName = session?.user?.user_metadata?.full_name ?? session?.user?.email ?? ''
   const firstName   = advisorName.split(' ')[0] || advisorName
-
-  function toggleCollapse(id: string) {
-    setCollapsed(prev => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-  }
 
   // BRAND-NETWORK-1 — un réseau par marque ; "Toutes" les empile.
   const tabKeys = networks.map(networkKey)
@@ -232,21 +107,44 @@ export default function NetworkScreen() {
       .sort((a, b) => b.position - a.position),
   [uplineNodes])
 
-  const stats = useMemo(() => {
+  // Chiffres : « actifs » = contactés depuis moins de 30 jours (dernier contact).
+  const computeStats = (nodes: NetworkNode[]) => {
     const unique = new Map<string, NetworkNode>()
-    for (const n of networks.filter(nw => activeTab === 'all' || networkKey(nw) === activeTab)) {
-      for (const node of flattenAll(n.roots)) if (!unique.has(node.id) || isPartnerNode(node)) unique.set(node.id, node)
-    }
+    for (const node of nodes) if (!unique.has(node.id) || isPartnerNode(node)) unique.set(node.id, node)
     const all = [...unique.values()]
     const cutoff = Date.now() - 30 * 86400000
+    const partners = all.filter(isPartnerNode).length
     return {
       total: all.length,
-      partners: all.filter(isPartnerNode).length,
-      active: all.filter(n => n.updated_at && new Date(n.updated_at).getTime() >= cutoff).length,
+      partners,
+      clients: all.length - partners,
+      active: all.filter(n => n.last_interaction_at && new Date(n.last_interaction_at).getTime() >= cutoff).length,
+      subscriptions: all.filter(n => n.activeProgramId).length,
     }
-  }, [networks, activeTab])
+  }
+  const stats = useMemo(
+    () => computeStats(networks.filter(nw => activeTab === 'all' || networkKey(nw) === activeTab).flatMap(n => flattenAll(n.roots))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [networks, activeTab],
+  )
+  // Marques de chaque contact : repère « aussi chez … » sur les cartes.
+  const brandsByClient = useMemo(() => {
+    const map = new Map<string, Set<string>>()
+    for (const n of networks) {
+      if (!n.brand) continue
+      for (const node of flattenAll(n.roots)) {
+        if (!map.has(node.id)) map.set(node.id, new Set())
+        map.get(node.id)!.add(n.brand.name)
+      }
+    }
+    return map
+  }, [networks])
+  const otherBrandsFor = (brandName: string | null) => (clientId: string) =>
+    [...(brandsByClient.get(clientId) ?? [])].filter(name => name !== brandName)
 
   const hasContent = shown.some(n => n.roots.length > 0)
+  // Grand écran, plusieurs marques affichées : réseaux côte à côte.
+  const sideBySide = width >= 1200 && viewMode === 'tree' && shown.filter(n => n.roots.length > 0).length > 1
   const openUpline = (brandId: string | null) =>
     router.push({ pathname: '/(app)/network/upline', params: brandId ? { brandId } : {} } as any)
 
@@ -255,44 +153,6 @@ export default function NetworkScreen() {
     { key: 'network',   label: t('network.filter_network')   },
     { key: 'customers', label: t('network.filter_customers') },
   ]
-
-  function renderListHeader(n: BrandNetwork) {
-    const upline = uplineFor(n.brand?.id ?? null)
-    return (
-      <View>
-        <View style={styles.uplineHeader}>
-          <Text style={styles.uplineTitle}>{t('network.upline_title')}</Text>
-          <TouchableOpacity onPress={() => openUpline(n.brand?.id ?? null)} hitSlop={8}>
-            <Text style={styles.uplineManageBtn}>{t('network.upline_manage')}</Text>
-          </TouchableOpacity>
-        </View>
-        {upline.length === 0 ? (
-          <TouchableOpacity style={styles.uplineEmpty} onPress={() => openUpline(n.brand?.id ?? null)} activeOpacity={0.7}>
-            <Text style={styles.uplineEmptyText}>+ {t('network.upline_add')}</Text>
-          </TouchableOpacity>
-        ) : (
-          upline.map(node => (
-            <View key={node.id} style={styles.uplineRow}>
-              <View style={styles.uplineLine} />
-              <View style={[styles.dot, { backgroundColor: colors.textSecondary }]} />
-              <Text style={[styles.name, { flex: 1 }]} numberOfLines={1}>{node.name}</Text>
-              {node.member_id ? <Text style={styles.uplineMemberId}>#{node.member_id}</Text> : null}
-            </View>
-          ))
-        )}
-        <View style={styles.youRow}>
-          {upline.length > 0 && <View style={styles.uplineLine} />}
-          <View style={[styles.dot, { backgroundColor: colors.primary }]} />
-          <Text style={[styles.name, styles.nameStrong, { color: colors.primary, flex: 1 }]} numberOfLines={1}>
-            {firstName ? `${firstName} · ` : ''}{t('network.you')}
-          </Text>
-        </View>
-        <View style={styles.downlineDivider}>
-          <Text style={styles.downlineDividerText}>{t('network.subtitle')}</Text>
-        </View>
-      </View>
-    )
-  }
 
   return (
     <>
@@ -327,19 +187,26 @@ export default function NetworkScreen() {
             </View>
           ) : null}
 
+          {stats.total > 0 && activeTab === 'all' && networks.length > 1 ? (
+            <Text style={styles.statsScope}>{t('network.stats_all_brands')}</Text>
+          ) : null}
           {stats.total > 0 && (
             <View style={styles.statsRow}>
               <View style={styles.statChip}>
-                <Text style={styles.statNum}>{stats.total}</Text>
-                <Text style={styles.statLabel}>{t('network.members')}</Text>
+                <Text style={styles.statNum}>{stats.clients}</Text>
+                <Text style={styles.statLabel}>{t('network.stat_clients', { count: stats.clients })}</Text>
               </View>
               <View style={styles.statChip}>
                 <Text style={[styles.statNum, { color: colors.secondary }]}>{stats.partners}</Text>
-                <Text style={styles.statLabel}>{t('network.partners')}</Text>
+                <Text style={styles.statLabel}>{t('network.stat_partners', { count: stats.partners })}</Text>
               </View>
               <View style={styles.statChip}>
                 <Text style={[styles.statNum, { color: colors.success }]}>{stats.active}</Text>
-                <Text style={styles.statLabel}>{t('network.active_month')}</Text>
+                <Text style={styles.statLabel}>{t('network.stat_active')}</Text>
+              </View>
+              <View style={styles.statChip}>
+                <Text style={[styles.statNum, { color: colors.tertiary }]}>{stats.subscriptions}</Text>
+                <Text style={styles.statLabel}>{t('network.stat_subscriptions', { count: stats.subscriptions })}</Text>
               </View>
             </View>
           )}
@@ -381,11 +248,13 @@ export default function NetworkScreen() {
         {/* ── Legend ──────────────────────────────────────── */}
         {hasContent && (
           <View style={styles.legend}>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.success }]} /><Text style={styles.legendLabel}>&lt; 15j</Text></View>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.warning }]} /><Text style={styles.legendLabel}>15–30j</Text></View>
-            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.danger  }]} /><Text style={styles.legendLabel}>&gt; 30j</Text></View>
+            <Text style={styles.legendTitle}>{t('network.legend_title')}</Text>
+            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.success }]} /><Text style={styles.legendLabel}>{t('network.legend_recent')}</Text></View>
+            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.warning }]} /><Text style={styles.legendLabel}>{t('network.legend_mid')}</Text></View>
+            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.danger  }]} /><Text style={styles.legendLabel}>{t('network.legend_old')}</Text></View>
+            <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: colors.textTertiary }]} /><Text style={styles.legendLabel}>{t('network.legend_never')}</Text></View>
             <Text style={styles.legendHint}>
-              {viewMode === 'tree' ? t('network.tree_hint') : `${t('network.tap_expand')} · ${t('network.long_press_open')}`}
+              {viewMode === 'tree' ? t('network.tree_hint') : t('network.list_hint')}
             </Text>
           </View>
         )}
@@ -402,17 +271,27 @@ export default function NetworkScreen() {
             <Text style={styles.emptySub}>{t('network.empty_sub')}</Text>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-            {shown.filter(n => n.roots.length > 0).map(n => (
-              <View key={networkKey(n)} style={styles.brandSection}>
-                {shown.length > 1 ? (
-                  <View style={styles.brandSectionHeader}>
-                    {n.brand ? <BrandAvatar brand={n.brand} size={22} /> : null}
+          <ScrollView contentContainerStyle={[styles.list, sideBySide && styles.listSideBySide]} showsVerticalScrollIndicator={false}>
+            {shown.filter(n => n.roots.length > 0).map(n => {
+              const brandStats = computeStats(flattenAll(n.roots))
+              return (
+              <View key={networkKey(n)} style={[styles.brandSection, styles.brandSectionCard, { borderLeftColor: n.brand ? brandPalette(n.brand).text : colors.primary }, sideBySide && styles.brandSectionSide]}>
+                <View style={[styles.brandSectionHeader, styles.brandSectionHeaderTinted, { backgroundColor: n.brand ? brandPalette(n.brand).bg : colors.primaryLight }]}>
+                  {n.brand ? <BrandAvatar brand={n.brand} size={22} /> : null}
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.brandSectionTitle}>
                       {n.brand ? t('network.brand_network', { brand: n.brand.name }) : t('network.no_brand')}
                     </Text>
+                    <Text style={styles.brandSectionStats} numberOfLines={2}>
+                      {[
+                        t('network.stat_clients_inline', { count: brandStats.clients }),
+                        t('network.stat_partners_inline', { count: brandStats.partners, label: n.brand ? brandRoleLabel(n.brand, 'partner', getRoleLabel).toLowerCase() : t('network.partner_word') }),
+                        t('network.stat_active_inline', { count: brandStats.active }),
+                        brandStats.subscriptions ? t('network.stat_subscriptions_inline', { count: brandStats.subscriptions }) : null,
+                      ].filter(Boolean).join(' · ')}
+                    </Text>
                   </View>
-                ) : null}
+                </View>
                 {viewMode === 'tree' ? (
                   <NetworkOrgChart
                     roots={n.roots}
@@ -421,20 +300,25 @@ export default function NetworkScreen() {
                     onOpen={cid => router.push(`/(app)/clients/${cid}` as any)}
                     onManageUpline={() => openUpline(n.brand?.id ?? null)}
                     brand={n.brand}
+                    otherBrandsOf={otherBrandsFor(n.brand?.name ?? null)}
+                    mePhotoUrl={profileData.avatar_url || null}
+                    meEmail={session?.user?.email ?? null}
                   />
                 ) : (
-                  <>
-                    {renderListHeader(n)}
-                    {flattenVisible(n.roots, collapsed).map((item, i) => (
-                      <View key={item.id}>
-                        {i > 0 ? <View style={styles.separator} /> : null}
-                        <NodeRow node={item} brand={n.brand} collapsed={collapsed} onToggle={toggleCollapse} onMessage={setMessageTarget} />
-                      </View>
-                    ))}
-                  </>
+                  <NetworkList
+                    roots={n.roots}
+                    brand={n.brand}
+                    upline={uplineFor(n.brand?.id ?? null)}
+                    meLabel={firstName ? `${firstName} · ${t('network.you_short')}` : t('network.you_short')}
+                    onOpen={cid => router.push(`/(app)/clients/${cid}` as any)}
+                    onManageUpline={() => openUpline(n.brand?.id ?? null)}
+                    onMessage={setMessageTarget}
+                    otherBrandsOf={otherBrandsFor(n.brand?.name ?? null)}
+                  />
                 )}
               </View>
-            ))}
+              )
+            })}
           </ScrollView>
         )}
       </View>
@@ -492,6 +376,14 @@ function makeStyles(colors: ThemeColors) {
   brandSection: { paddingBottom: 12 },
   brandSectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 4 },
   brandSectionTitle: { fontSize: 15, fontFamily: fonts.semibold, color: colors.text },
+  brandSectionStats: { fontSize: 12.5, fontFamily: fonts.body, color: colors.textSecondary, marginTop: 1 },
+  listSideBySide: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 8 },
+  // Une carte par marque, liseré et en-tête teintés à la couleur de la marque.
+  brandSectionCard: { marginHorizontal: 12, marginTop: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 5, backgroundColor: colors.card, overflow: 'hidden' },
+  brandSectionHeaderTinted: { paddingTop: 12, paddingBottom: 10, marginBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
+  brandSectionSide: { flex: 1, minWidth: 0, backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, marginTop: 12 },
+  statsScope: { fontSize: 11, fontFamily: fonts.bold, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 4 },
+  legendTitle: { fontSize: 11, fontFamily: fonts.semibold, color: colors.textSecondary },
 
   // ── Upline ──────────────────────────────────────────────────────────────────
   uplineHeader: {

@@ -11,6 +11,7 @@ import { fetchMetricSnapshotsForOrderItems, computeMlmTotals } from '@/features/
 import { CatalogProductPicker } from '@/features/catalogs/CatalogProductPicker'
 import { OrderItemReturnModal } from './OrderItemReturnModal'
 import { formatProgramTitle } from '@/features/clients/lrpProgramService'
+import { SubscriptionCardById } from '@/features/clients/SubscriptionCard'
 import { fetchProgramsForClient } from '@/features/clients/recurringProgramService'
 import { recordHistoricalOccurrence } from '@/features/clients/recurringOccurrenceService'
 import { Input } from '@/shared/components/ui/Input'
@@ -517,16 +518,11 @@ export function OrderEditModal({ order, onClose, onSave }: OrderEditModalProps) 
             {order.recurring_program_id ? (
               <View style={styles.programLinkBlock}>
                 <Text style={styles.sectionCaption}>{t('orders.recurring_program_section_title')}</Text>
-                <TouchableOpacity
-                  style={styles.programLinkRow}
-                  onPress={() => { onClose(); router.push(`/(app)/recurring-programs/${order.recurring_program_id}` as any) }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.programLinkLabel} numberOfLines={1}>
-                    {formatProgramTitle(getLrpName(), order.recurring_program?.label)}
-                  </Text>
-                  <Text style={styles.programLinkAction}>{t('common.open')} ›</Text>
-                </TouchableOpacity>
+                <SubscriptionCardById
+                  programId={order.recurring_program_id}
+                  compact
+                  onOpen={() => { onClose(); router.push(`/(app)/recurring-programs/${order.recurring_program_id}` as any) }}
+                />
                 {/* LRP-4.5 §9 / LRP-OCCURRENCE-LINK-2 — échéance consommée par CETTE commande, si
                     connue (une commande complémentaire n'en pose pas forcément une nouvelle) :
                     distincte de la date de commande éditable ci-dessus. Source de vérité UNIQUE :

@@ -4,7 +4,7 @@
 // implémentation qui crée/avance des échéances : jamais une seconde logique de calendrier
 // dupliquée dans un écran (même doctrine que recurringProgramService.ts pour les programmes).
 import { supabase } from '@/shared/lib/supabase'
-import type { RecurringProgram, RecurringProgramOccurrence, RecurringProgramOccurrenceStatus, LrpFrequencyUnit } from '@/shared/lib/types'
+import type { RecurringProgram, RecurringProgramOccurrence, RecurringProgramOccurrenceStatus, LrpFrequencyUnit, OrderProduct } from '@/shared/lib/types'
 import { calculateNextLrpDate } from './clientService'
 import { updateProgram, countConsumedOccurrences } from './recurringProgramService'
 import { updateOrderRecurringProgram } from '@/features/orders/orderService'
@@ -12,6 +12,23 @@ import type { LrpProgramValue } from './lrpProgramService'
 import { resolveOccurrenceDateForOrder } from './lrpProgramService'
 
 const OCCURRENCE_COLS = '*'
+
+// Mois exceptionnel : produits propres à une échéance (null = retour à la normale).
+export async function updateOccurrenceProducts(occurrenceId: string, products: OrderProduct[] | null): Promise<void> {
+  const { error } = await supabase
+    .from('recurring_program_occurrences')
+    .update({ products, updated_at: new Date().toISOString() })
+    .eq('id', occurrenceId)
+  if (error) throw new Error(error.message)
+}
+
+// Produits d'une échéance ; null si non réglés ou si la colonne n'existe pas encore.
+export async function fetchOccurrenceProducts(occurrenceId: string): Promise<OrderProduct[] | null> {
+  const { data, error } = await supabase.from('recurring_program_occurrences').select('*').eq('id', occurrenceId).maybeSingle()
+  if (error || !data) return null
+  const products = (data as { products?: OrderProduct[] | null }).products
+  return Array.isArray(products) && products.length > 0 ? products : null
+}
 
 export async function fetchOccurrencesForProgram(programId: string): Promise<RecurringProgramOccurrence[]> {
   const { data, error } = await supabase

@@ -29,9 +29,11 @@ interface Props {
   onChanged: () => void
   // Relance déjà affichée comme « Prochaine action » sur la fiche : pas répétée ici.
   nextActionFollowupId?: string | null
+  // Envoi d'une étape par le parcours commun des relances (envoi → attente → réponse).
+  onSendStep?: (step: Followup) => void
 }
 
-export function CareJourneyCard({ client, userId, advisorName, journey, steps, onCompleteStep, onChanged, nextActionFollowupId }: Props) {
+export function CareJourneyCard({ client, userId, advisorName, journey, steps, onCompleteStep, onChanged, nextActionFollowupId, onSendStep }: Props) {
   const { t, i18n } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -115,7 +117,8 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
       total={steps.length}
       onClose={() => setOpenStepId(null)}
       onChanged={onChanged}
-      onSend={step => setMessageStep(step)}
+      onSend={step => (onSendStep ? onSendStep(step) : setMessageStep(step))}
+      contact={client}
       onDone={onCompleteStep}
     />
   ) : null
@@ -200,7 +203,7 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
 
             <View style={styles.btnRow}>
               {next.message_body ? (
-                <TouchableOpacity style={styles.primaryBtn} onPress={() => setMessageStep(next)} activeOpacity={0.85}>
+                <TouchableOpacity style={styles.primaryBtn} onPress={() => (onSendStep ? onSendStep(next) : setMessageStep(next))} activeOpacity={0.85}>
                   <Text style={styles.primaryBtnText}>{CARE_CHANNEL_ICON[channel] ?? '💬'} {t('care.send')}</Text>
                 </TouchableOpacity>
               ) : null}

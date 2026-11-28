@@ -343,6 +343,11 @@ Ajouts du 2026-11-28 (exécutés en prod) :
   whatsapp|sms|email|call) et `automation_messages` (règle → message, variables {prénom} {mon_prénom}).
   Le message est copié dans `followups.message_body` à la création d'une relance automatique.
 
+Ajouts du 2026-11-29 (exécutés en prod) :
+- `20261129_subscription_first_month.sql` — `brands.first_month_products` (produits « 1er mois seulement »
+  retenus par marque : test, kit d'adhésion…) et `recurring_program_occurrences.products` (produits d'un mois
+  exceptionnel ; NULL = commande des mois suivants du programme, utilisée aussi par le renouvellement auto).
+
 Source de vérité TypeScript des rendez-vous : `features/appointments/appointmentTypes.ts`.
 Ne pas se fier à d'anciennes colonnes type `appointment_number`, `appointment_date`, `themes_discussed`,
 `solutions_proposed`, `recap_sent`, `next_appointment_date`, `native_event_id` : elles n'existent plus
