@@ -78,7 +78,7 @@ export const DEPRECATED_OUTCOMES: AppointmentOutcome[] = ['follow_up_required']
 // ancien résultat qui restent actifs une fois le résultat changé (voir reviseAppointmentOutcome).
 
 export type OutcomeInterestKind =
-  | 'product' | 'product_range' | 'offer' | 'subscription' | 'sample' | 'business_opportunity' | 'other'
+  | 'product' | 'product_range' | 'offer' | 'subscription' | 'member_account' | 'sample' | 'business_opportunity' | 'other'
 
 export type NotInterestedReason =
   | 'price' | 'bad_timing' | 'no_need' | 'not_a_fit' | 'lack_of_trust' | 'already_equipped' | 'mlm_opposition' | 'other'
@@ -302,6 +302,13 @@ export interface AppointmentBusinessContext {
   // simple UPDATE, comme pipeline_stage/commercial_intent. Colonne additive, défaut '{}' en
   // base : toujours un tableau, jamais null.
   other_outcomes: AppointmentOutcome[]
+  // Précisions des deux questions du résultat (migration 20261128) ; absentes tant que la
+  // migration n'est pas passée, d'où le caractère optionnel.
+  product_purchase_type?: 'simple' | 'subscription' | 'member' | null
+  product_interests?: string[]
+  product_interest_other?: string | null
+  partner_interests?: string[]
+  partner_interest_other?: string | null
   created_at: string
   updated_at: string
 }
@@ -442,6 +449,11 @@ export interface UpdateBusinessContextPayload {
   // "Autres retombées" — remplace intégralement le tableau, même convention que
   // discussed_products ci-dessus (liste reconstruite côté appelant, persistée en un seul appel).
   other_outcomes?: AppointmentOutcome[]
+  product_purchase_type?: 'simple' | 'subscription' | 'member' | null
+  product_interests?: string[]
+  product_interest_other?: string | null
+  partner_interests?: string[]
+  partner_interest_other?: string | null
 }
 
 export interface CreateTaskPayload {

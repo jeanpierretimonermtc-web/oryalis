@@ -184,3 +184,59 @@ export async function startCareJourney(userId: string, input: StartCareJourneyIn
   }
   return journey as CareJourney
 }
+
+// ── Étapes : modifier, passer, réactiver, remettre à faire ────────────────────────────────────
+
+export interface CareStepUpdate {
+  due_date?: string
+  action_type?: CareChannel
+  message_body?: string | null
+}
+
+export async function updateCareStep(stepId: string, input: CareStepUpdate): Promise<void> {
+  const { error } = await supabase
+    .from('followups')
+    .update({ ...input, updated_at: new Date().toISOString() })
+    .eq('id', stepId)
+  if (error) throw error
+}
+
+export async function skipCareStep(stepId: string): Promise<void> {
+  const now = new Date().toISOString()
+  const { error } = await supabase
+    .from('followups')
+    .update({ cancelled_at: now, awaiting_reply_since: null, updated_at: now })
+    .eq('id', stepId)
+  if (error) throw error
+}
+
+export async function reactivateCareStep(stepId: string): Promise<void> {
+  const { error } = await supabase
+    .from('followups')
+    .update({ cancelled_at: null, updated_at: new Date().toISOString() })
+    .eq('id', stepId)
+  if (error) throw error
+}
+
+// Remettre une étape faite (ou en attente de réponse) à faire. L'échange enregistré est soit
+// supprimé, soit gardé dans l'historique et détaché de l'étape : la prochaine clôture de l'étape
+// enregistre alors son propre échange au lieu de réutiliser l'ancien.
+export async function reopenCareStep(stepId: string, exchange: 'keep' | 'delete'): Promise<void> {
+  const { data: linked, error: linkedError } = await supabase
+    .from('interactions')
+    .select('id')
+    .eq('source_followup_id', stepId)
+    .maybeSingle()
+  if (linkedError) throw linkedError
+  if (linked) {
+    const { error } = exchange === 'delete'
+      ? await supabase.from('interactions').delete().eq('id', linked.id)
+      : await supabase.from('interactions').update({ source_followup_id: null, updated_at: new Date().toISOString() }).eq('id', linked.id)
+    if (error) throw error
+  }
+  const { error } = await supabase
+    .from('followups')
+    .update({ done: false, awaiting_reply_since: null, updated_at: new Date().toISOString() })
+    .eq('id', stepId)
+  if (error) throw error
+}

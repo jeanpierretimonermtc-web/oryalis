@@ -169,9 +169,7 @@ export async function fetchAppointmentById(id: string): Promise<AppointmentFull 
     supabase.from('appointment_notes')
       .select('id, appointment_id, client_notes, internal_notes, objections, needs_identified, products_discussed, created_at, updated_at')
       .eq('appointment_id', id).maybeSingle(),
-    supabase.from('appointment_business_context')
-      .select('id, appointment_id, brand_id, catalog_id, main_product_id, pipeline_stage, prospect_temperature, commercial_intent, commercial_intent_other_label, estimated_value, currency, outcome, no_followup_required, outcome_details, outcome_other_label, outcome_revision, discussed_products, other_outcomes, created_at, updated_at')
-      .eq('appointment_id', id).maybeSingle(),
+    fetchBusinessContextRow(id),
     supabase.from('appointment_tasks')
       .select('id, appointment_id, user_id, client_id, title, task_type, priority, status, due_at, completed_at, created_at, updated_at')
       .eq('appointment_id', id).order('due_at', { ascending: true }),
@@ -595,6 +593,21 @@ export async function upsertAppointmentNotes(appointmentId: string, payload: Upd
     .upsert({ appointment_id: appointmentId, ...payload }, { onConflict: 'appointment_id' })
 
   if (error) throw new Error(error.message)
+}
+
+const BUSINESS_CONTEXT_COLUMNS = 'id, appointment_id, brand_id, catalog_id, main_product_id, pipeline_stage, prospect_temperature, commercial_intent, commercial_intent_other_label, estimated_value, currency, outcome, no_followup_required, outcome_details, outcome_other_label, outcome_revision, discussed_products, other_outcomes, created_at, updated_at'
+const ANSWER_DETAIL_COLUMNS = 'product_purchase_type, product_interests, product_interest_other, partner_interests, partner_interest_other'
+
+// Les colonnes de précisions (migration 20261128) sont relues si elles existent ; sinon
+// (42703 = colonne inconnue) la lecture se fait sans elles.
+async function fetchBusinessContextRow(appointmentId: string) {
+  const full = await supabase.from('appointment_business_context')
+    .select(`${BUSINESS_CONTEXT_COLUMNS}, ${ANSWER_DETAIL_COLUMNS}`)
+    .eq('appointment_id', appointmentId).maybeSingle()
+  if (full.error?.code !== '42703') return full
+  return supabase.from('appointment_business_context')
+    .select(BUSINESS_CONTEXT_COLUMNS)
+    .eq('appointment_id', appointmentId).maybeSingle()
 }
 
 export async function upsertBusinessContext(appointmentId: string, payload: UpdateBusinessContextPayload): Promise<void> {

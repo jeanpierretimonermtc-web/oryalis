@@ -333,6 +333,13 @@ Ajouts du 2026-11-13 (exécutés en prod) :
   commande type des échéances suivantes. Le renouvellement automatique l'utilise à la place de la dernière
   commande, et une commande rattachée à l'abonnement est préremplie avec. NULL = comportement historique.
 
+Ajouts du 2026-11-28 (exécutés en prod) :
+- `20261128_appointment_answer_details.sql` — `appointment_business_context.product_purchase_type`
+  (simple|subscription|member), `product_interests[]`, `product_interest_other`, `partner_interests[]`,
+  `partner_interest_other` : précisions des deux questions de clôture (côté produits / devenir partenaire),
+  enregistrées quel que soit le résultat principal. Le résultat reste `outcome` + `other_outcomes`
+  (voir `primaryFromAnswers` dans `app/(app)/appointments/[id]/index.tsx`).
+
 Source de vérité TypeScript des rendez-vous : `features/appointments/appointmentTypes.ts`.
 Ne pas se fier à d'anciennes colonnes type `appointment_number`, `appointment_date`, `themes_discussed`,
 `solutions_proposed`, `recap_sent`, `next_appointment_date`, `native_event_id` : elles n'existent plus
