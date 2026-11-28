@@ -1,3 +1,4 @@
+import type { NextActionType } from '@/shared/lib/types'
 import { supabase } from '@/shared/lib/supabase'
 import type { Order, OrderListItem, OrderStatus, OrderType, OrderProduct, OrderItem } from '@/shared/lib/types'
 import { applyOrderAutomation } from '@/features/automations/automationService'
@@ -405,8 +406,9 @@ export async function confirmOrderFollowups(
   appointmentId?: string | null,
   orderId?: string | null,
   excludeRuleIds: string[] = [],
+  channelOverrides: Record<string, NextActionType> = {},
 ): Promise<void> {
-  await applyOrderAutomation(userId, clientId, firstName, isFirstOrder, plan, appointmentId, orderId, excludeRuleIds)
+  await applyOrderAutomation(userId, clientId, firstName, isFirstOrder, plan, appointmentId, orderId, excludeRuleIds, channelOverrides)
 }
 
 export async function updateOrderStatus(id: string, status: OrderStatus): Promise<void> {

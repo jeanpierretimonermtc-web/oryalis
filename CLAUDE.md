@@ -339,6 +339,9 @@ Ajouts du 2026-11-28 (exécutés en prod) :
   `partner_interest_other` : précisions des deux questions de clôture (côté produits / devenir partenaire),
   enregistrées quel que soit le résultat principal. Le résultat reste `outcome` + `other_outcomes`
   (voir `primaryFromAnswers` dans `app/(app)/appointments/[id]/index.tsx`).
+- `20261128_automation_channels.sql` — `user_business_profiles.automation_channels` (règle → canal
+  whatsapp|sms|email|call) et `automation_messages` (règle → message, variables {prénom} {mon_prénom}).
+  Le message est copié dans `followups.message_body` à la création d'une relance automatique.
 
 Source de vérité TypeScript des rendez-vous : `features/appointments/appointmentTypes.ts`.
 Ne pas se fier à d'anciennes colonnes type `appointment_number`, `appointment_date`, `themes_discussed`,

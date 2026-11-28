@@ -16,6 +16,8 @@ export interface AutomationRule {
   title:       string          // variables: {prénom}, {délai}
   actionType:  NextActionType
   description: string          // variables: {délai}
+  // Message proposé à l'envoi (variables : {prénom}, {mon_prénom}) ; personnalisable par règle.
+  message:     string
 }
 
 // ── Règles par défaut ─────────────────────────────────────────────────────────
@@ -33,12 +35,14 @@ export const AUTOMATION_RULES: AutomationRule[] = [
     title:       'Réception produits {prénom}',
     actionType:  'whatsapp',
     description: 'Vérifier que le client a bien reçu ses produits',
+    message:     'Coucou {prénom} 😊 Tes produits sont bien arrivés ? Si tu as la moindre question pour bien démarrer, je suis là !',
   },
   {
     id: 'nc_j30', trigger: 'first_order', moduleKey: 'auto_first_order', delayDays: 30,
     title:       'Bilan {prénom} — satisfaction ?',
     actionType:  'call',
     description: 'Bilan pour fidéliser le nouveau client',
+    message:     'Bonjour {prénom}, ça fait un mois que tu as commencé 🌿 Comment tu te sens ? Je t’appelle volontiers pour faire le point ensemble.',
   },
 
   // ── Commande (J+3, J+15, J+30) ────────────────────────────────────────────
@@ -47,12 +51,14 @@ export const AUTOMATION_RULES: AutomationRule[] = [
     title:       'Réception commande {prénom} — bien reçu ?',
     actionType:  'whatsapp',
     description: 'Confirmer la bonne réception de la commande',
+    message:     'Coucou {prénom} 😊 Ta commande est bien arrivée ? Tout est en ordre ?',
   },
   {
     id: 'ord_j15', trigger: 'order', moduleKey: 'auto_order', delayDays: 15,
     title:       'Retours produits {prénom}',
     actionType:  'whatsapp',
     description: 'Recueillir les retours après utilisation',
+    message:     'Bonjour {prénom} 🌿 Alors, tes premières impressions sur les produits ? Ça me ferait plaisir d’avoir ton retour !',
   },
   // RUNOUT-1 — « presque fini » : quelques jours avant la fin estimée du produit (délai
   // réglable dans Automatisations) ; ignorée si le client a déjà un abonnement actif.
@@ -61,12 +67,14 @@ export const AUTOMATION_RULES: AutomationRule[] = [
     title:       'Bientôt à court {prénom} — on prévoit la suite ?',
     actionType:  'whatsapp',
     description: 'Le produit arrive bientôt à sa fin : proposer de recommander avant la rupture',
+    message:     'Coucou {prénom} ! Tu dois bientôt arriver au bout de tes produits 😊 On prévoit la suite ensemble pour ne pas être à court ?',
   },
   {
     id: 'ord_j30', trigger: 'order', moduleKey: 'auto_order', delayDays: 30,
     title:       'Check {prénom} — nouvelle commande ?',
     actionType:  'call',
     description: 'Fidélisation et opportunité de récommande',
+    message:     'Bonjour {prénom}, un mois déjà ! Comment ça se passe avec tes produits ? On peut faire un petit point pour ta prochaine commande 🌿',
   },
 
   // ── Rendez-vous complété (J+7) ────────────────────────────────────────────
@@ -75,6 +83,7 @@ export const AUTOMATION_RULES: AutomationRule[] = [
     title:       'Feedback RDV {prénom} — des questions ?',
     actionType:  'whatsapp',
     description: 'Suivi après le rendez-vous',
+    message:     'Bonjour {prénom} 😊 Merci encore pour notre rendez-vous ! As-tu des questions depuis ? Je reste disponible.',
   },
 
   // ── Sans contact > 30 jours ───────────────────────────────────────────────
@@ -84,6 +93,7 @@ export const AUTOMATION_RULES: AutomationRule[] = [
     title:       'Reprendre contact {prénom} — absent depuis {délai}+ jours',
     actionType:  'call',
     description: 'Relance automatique après {délai} jours sans contact',
+    message:     'Coucou {prénom} 🌿 Ça fait un moment ! Comment vas-tu ? J’avais envie de prendre de tes nouvelles 😊',
   },
 ]
 
@@ -132,16 +142,19 @@ export function renderRuleDescription(rule: AutomationRule, delayDays: number): 
 interface AutomationConfig {
   modules: string[]
   delays: Record<string, number>
+  channels: Record<string, NextActionType>
+  messages: Record<string, string>
 }
 
 async function getAutomationConfig(userId: string): Promise<AutomationConfig> {
   const { data: profile } = await supabase.from('profiles').select('plan').eq('id', userId).single()
   if (!['pro', 'cabinet', 'advisor', 'leader', 'enterprise'].includes(profile?.plan ?? 'free')) {
-    return { modules: [], delays: {} }
+    return { modules: [], delays: {}, channels: {}, messages: {} }
   }
   const { data } = await supabase
     .from('user_business_profiles')
-    .select('active_modules, automation_delays')
+    // '*' : automation_channels n'existe qu'après sa migration, jamais une erreur avant.
+    .select('*')
     .eq('user_id', userId)
     .single()
   const modules = (data?.active_modules as string[]) ?? [
@@ -149,7 +162,9 @@ async function getAutomationConfig(userId: string): Promise<AutomationConfig> {
     'auto_first_order','auto_order','auto_appointment','auto_no_contact',
   ]
   const delays = (data?.automation_delays as Record<string, number>) ?? {}
-  return { modules, delays }
+  const channels = (data?.automation_channels as Record<string, NextActionType>) ?? {}
+  const messages = (data?.automation_messages as Record<string, string>) ?? {}
+  return { modules, delays, channels, messages }
 }
 
 function effectiveDelay(rule: AutomationRule, delays: Record<string, number>): number {
@@ -165,6 +180,7 @@ async function insertFollowup(
   ruleId?: string,
   appointmentId?: string | null,
   orderId?: string | null,
+  messageBody?: string | null,
 ): Promise<void> {
   // Idempotent : ne crée pas si une relance auto avec même titre existe déjà, non faite ET
   // non annulée (Lot 1.2.1 §10-11) — une relance auto annulée ne doit jamais bloquer
@@ -194,6 +210,7 @@ async function insertFollowup(
     // Lot 1.2.1 (suite) — lien vers la commande source (trigger 'order'/'first_order'
     // uniquement) : ON DELETE CASCADE supprime cette relance si la commande est supprimée.
     order_id: orderId ?? null,
+    message_body: messageBody?.trim() || null,
   })
 }
 
@@ -233,9 +250,11 @@ export async function applyOrderAutomation(
   appointmentId?: string | null,
   orderId?: string | null,
   excludeRuleIds: string[] = [],
+  // Canal choisi pour CETTE commande (clôture de RDV) ; sinon celui des réglages, sinon celui de la règle.
+  channelOverrides: Record<string, NextActionType> = {},
 ): Promise<void> {
   try {
-    const { modules, delays } = await getAutomationConfig(userId)
+    const { modules, delays, channels, messages } = await getAutomationConfig(userId)
     // AUTO-SKIP-1 — relances décochées à la clôture du RDV : jamais créées.
     let rules = getSuggestedRules(isFirstOrder).filter(r => modules.includes(r.moduleKey) && !excludeRuleIds.includes(r.id))
     // CARE-JOURNEY-1 — pendant un accompagnement actif, ses étapes assurent déjà le suivi :
@@ -254,7 +273,8 @@ export async function applyOrderAutomation(
       const shouldCreate = plan ? !!planItem?.create : true
       if (!shouldCreate) continue
       const delay = plan ? (planItem?.delayDays ?? effectiveDelay(rule, delays)) : effectiveDelay(rule, delays)
-      await insertFollowup(userId, clientId, renderRuleTitle(rule, firstName, delay), dueDateStr(delay), rule.actionType, rule.id, appointmentId, orderId)
+      const channel = channelOverrides[rule.id] ?? channels[rule.id] ?? rule.actionType
+      await insertFollowup(userId, clientId, renderRuleTitle(rule, firstName, delay), dueDateStr(delay), channel, rule.id, appointmentId, orderId, messages[rule.id] ?? rule.message)
     }
   } catch (e) {
     console.error('[automation.order]', e)
@@ -271,7 +291,7 @@ export async function applyOrderAutomation(
 
 export async function checkNoContact(userId: string): Promise<void> {
   try {
-    const { modules, delays } = await getAutomationConfig(userId)
+    const { modules, delays, channels, messages } = await getAutomationConfig(userId)
     if (!modules.includes('auto_no_contact')) return
 
     const rule = AUTOMATION_RULES.find(r => r.id === 'noc_30d')!
@@ -293,7 +313,7 @@ export async function checkNoContact(userId: string): Promise<void> {
 
     for (const c of clients ?? []) {
       const prénom = c.first_name || c.full_name.split(' ')[0]
-      await insertFollowup(userId, c.id, renderRuleTitle(rule, prénom, thresholdDays), dueDateStr(0), rule.actionType)
+      await insertFollowup(userId, c.id, renderRuleTitle(rule, prénom, thresholdDays), dueDateStr(0), channels[rule.id] ?? rule.actionType, rule.id, null, null, messages[rule.id] ?? rule.message)
     }
   } catch (e) {
     console.error('[automation.noContact]', e)

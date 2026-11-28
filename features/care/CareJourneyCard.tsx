@@ -27,9 +27,11 @@ interface Props {
   // Clôture d'une étape : même FollowupCompletionModal que le reste de la fiche (géré par l'appelant).
   onCompleteStep: (step: Followup) => void
   onChanged: () => void
+  // Relance déjà affichée comme « Prochaine action » sur la fiche : pas répétée ici.
+  nextActionFollowupId?: string | null
 }
 
-export function CareJourneyCard({ client, userId, advisorName, journey, steps, onCompleteStep, onChanged }: Props) {
+export function CareJourneyCard({ client, userId, advisorName, journey, steps, onCompleteStep, onChanged, nextActionFollowupId }: Props) {
   const { t, i18n } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -182,7 +184,11 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
         </View>
         {cheerBanner}
 
-        {next ? (
+        {next && next.id === nextActionFollowupId ? (
+          <TouchableOpacity onPress={() => setOpenStepId(next.id)} activeOpacity={0.7}>
+            <Text style={styles.metaText}>↑ {t('care.is_next_action', { step: next.title ?? '' })}</Text>
+          </TouchableOpacity>
+        ) : next ? (
           <>
             <TouchableOpacity onPress={() => setOpenStepId(next.id)} activeOpacity={0.7}>
               <Text style={styles.nextText}>

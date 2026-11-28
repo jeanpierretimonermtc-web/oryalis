@@ -39,6 +39,17 @@ export async function getFollowupsByClient(clientId: string) {
   return data as Followup[]
 }
 
+// Relances rattachées à un RDV (créées à sa clôture ou depuis sa page).
+export async function getFollowupsByAppointment(appointmentId: string) {
+  const { data, error } = await supabase
+    .from('followups')
+    .select('*')
+    .eq('appointment_id', appointmentId)
+    .order('due_date')
+  if (error) throw error
+  return data as Followup[]
+}
+
 export async function getPendingFollowups(userId: string) {
   const { data, error } = await supabase
     .from('followups')

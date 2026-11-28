@@ -12,31 +12,43 @@ import {
   renderRuleTitle, renderRuleDescription,
 } from '@/features/automations/automationService'
 import type { AutoTrigger, AutomationRule } from '@/features/automations/automationService'
-import type { ModuleKey } from '@/shared/lib/types'
+import type { ModuleKey, NextActionType } from '@/shared/lib/types'
 import { AdvisorGate } from '@/features/subscriptions/AdvisorGate'
+import { AutomationChannelPicker } from '@/features/automations/AutomationChannelPicker'
+import { TextArea } from '@/shared/components/ui/TextArea'
 
 const TRIGGERS: AutoTrigger[] = ['first_order', 'order', 'appointment', 'no_contact']
 
-const ACTION_ICONS: Record<string, string> = {
-  whatsapp: '💬',
-  call:     '📞',
-  email:    '✉️',
-  sms:      '📱',
-  rdv:      '📅',
-}
-
 function RuleRow({
-  rule, delayDays, onChangeDelay, colors, styles,
+  rule, delayDays, onChangeDelay, channel, onChangeChannel, message, onSaveMessage, colors, styles,
 }: {
   rule: AutomationRule
   delayDays: number
   onChangeDelay: (days: number) => void
+  channel: NextActionType
+  onChangeChannel: (channel: NextActionType) => void
+  message: string
+  onSaveMessage: (message: string | null) => Promise<boolean>
   colors: ThemeColors
   styles: ReturnType<typeof makeStyles>
 }) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft]     = useState(String(delayDays))
+  const [editingMessage, setEditingMessage] = useState(false)
+  const [messageDraft, setMessageDraft]     = useState(message)
+  const [savingMessage, setSavingMessage]   = useState(false)
+  const [messageError, setMessageError]     = useState(false)
+  const isCall = channel === 'call'
+
+  async function saveMessage(value: string | null) {
+    setSavingMessage(true)
+    setMessageError(false)
+    const ok = await onSaveMessage(value)
+    setSavingMessage(false)
+    if (ok) setEditingMessage(false)
+    else setMessageError(true)
+  }
 
   function commit() {
     const parsed = parseInt(draft, 10)
@@ -76,14 +88,48 @@ function RuleRow({
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={styles.ruleTitle} numberOfLines={2}>{renderRuleTitle(rule, '[prénom]', delayDays)}</Text>
         <Text style={styles.ruleDesc}>{renderRuleDescription(rule, delayDays)}</Text>
+        <View style={styles.channelRow}>
+          <AutomationChannelPicker value={channel} onChange={onChangeChannel} />
+        </View>
+        {editingMessage ? (
+          <View style={styles.messageEditor}>
+            <TextArea
+              label={isCall ? t('settings.automation_call_points') : t('settings.automation_message')}
+              value={messageDraft}
+              onChangeText={setMessageDraft}
+              minHeight={80}
+            />
+            <Text style={styles.ruleDesc}>{t('settings.automation_message_vars')}</Text>
+            <View style={styles.messageActions}>
+              <TouchableOpacity style={styles.messageSave} onPress={() => saveMessage(messageDraft.trim() || null)} disabled={savingMessage} activeOpacity={0.8}>
+                <Text style={styles.messageSaveText}>{t('common.save')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => { setMessageDraft(message); setEditingMessage(false); setMessageError(false) }} disabled={savingMessage} activeOpacity={0.7}>
+                <Text style={styles.messageLink}>{t('common.cancel')}</Text>
+              </TouchableOpacity>
+              {message !== rule.message ? (
+                <TouchableOpacity onPress={() => saveMessage(null)} disabled={savingMessage} activeOpacity={0.7}>
+                  <Text style={styles.messageLink}>{t('settings.automation_message_reset')}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {messageError ? <Text style={styles.messageError}>{t('common.error')}</Text> : null}
+          </View>
+        ) : (
+          <TouchableOpacity style={styles.messagePreview} onPress={() => { setMessageDraft(message); setEditingMessage(true) }} activeOpacity={0.7}>
+            <Text style={styles.messagePreviewText} numberOfLines={2}>
+              {isCall ? `📝 ${t('settings.automation_call_points')} : ` : ''}« {message} »
+            </Text>
+            <Text style={styles.messageLink}>✏️ {t('settings.automation_message_edit')}</Text>
+          </TouchableOpacity>
+        )}
       </View>
-      <Text style={styles.actionIcon}>{ACTION_ICONS[rule.actionType] ?? '📋'}</Text>
     </View>
   )
 }
 
 function TriggerSection({
-  trigger, rules, enabled, onToggle, getDelay, onChangeDelay, colors, styles,
+  trigger, rules, enabled, onToggle, getDelay, onChangeDelay, getChannel, onChangeChannel, getMessage, onSaveMessage, colors, styles,
 }: {
   trigger:   AutoTrigger
   rules:     AutomationRule[]
@@ -91,6 +137,10 @@ function TriggerSection({
   onToggle:  () => void
   getDelay:  (rule: AutomationRule) => number
   onChangeDelay: (rule: AutomationRule, days: number) => void
+  getChannel: (rule: AutomationRule) => NextActionType
+  onChangeChannel: (rule: AutomationRule, channel: NextActionType) => void
+  getMessage: (rule: AutomationRule) => string
+  onSaveMessage: (rule: AutomationRule, message: string | null) => Promise<boolean>
   colors:    ThemeColors
   styles:    ReturnType<typeof makeStyles>
 }) {
@@ -121,6 +171,10 @@ function TriggerSection({
                 rule={rule}
                 delayDays={getDelay(rule)}
                 onChangeDelay={(days) => onChangeDelay(rule, days)}
+                channel={getChannel(rule)}
+                onChangeChannel={(channel) => onChangeChannel(rule, channel)}
+                message={getMessage(rule)}
+                onSaveMessage={(message) => onSaveMessage(rule, message)}
                 colors={colors}
                 styles={styles}
               />
@@ -136,7 +190,7 @@ export default function SettingsAutomationsScreen() {
   const { t } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const { isModuleActive, toggleModule, getAutomationDelay, setAutomationDelay } = useAppConfig()
+  const { isModuleActive, toggleModule, getAutomationDelay, setAutomationDelay, getAutomationChannel, setAutomationChannel, getAutomationMessage, setAutomationMessage } = useAppConfig()
 
   return (
     <>
@@ -166,6 +220,10 @@ export default function SettingsAutomationsScreen() {
               onToggle={() => toggleModule(modKey, !enabled)}
               getDelay={(rule) => getAutomationDelay(rule.id, rule.delayDays)}
               onChangeDelay={(rule, days) => setAutomationDelay(rule.id, days)}
+              getChannel={(rule) => getAutomationChannel(rule.id, rule.actionType)}
+              onChangeChannel={(rule, channel) => setAutomationChannel(rule.id, channel)}
+              getMessage={(rule) => getAutomationMessage(rule.id, rule.message)}
+              onSaveMessage={(rule, message) => setAutomationMessage(rule.id, message)}
               colors={colors}
               styles={styles}
             />
@@ -241,7 +299,15 @@ function makeStyles(colors: ThemeColors) {
   delayInput: { fontSize: 11, fontFamily: fonts.bold, padding: 0, minWidth: 20 },
   ruleTitle:  { fontSize: 13, fontFamily: fonts.semibold, color: colors.text, lineHeight: 18 },
   ruleDesc:   { fontSize: 11, fontFamily: fonts.body, color: colors.textSecondary, marginTop: 1 },
-  actionIcon: { fontSize: 18, flexShrink: 0, marginTop: 2 },
+  channelRow: { marginTop: 6 },
+  messagePreview: { marginTop: 6, gap: 2, padding: 8, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  messagePreviewText: { fontSize: 12, fontFamily: fonts.body, color: colors.text, fontStyle: 'italic', lineHeight: 17 },
+  messageEditor: { marginTop: 8, gap: 6 },
+  messageActions: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' },
+  messageSave: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, backgroundColor: colors.primaryAction },
+  messageSaveText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.onPrimary },
+  messageLink: { fontSize: 12, fontFamily: fonts.semibold, color: colors.primary },
+  messageError: { fontSize: 12, fontFamily: fonts.medium, color: colors.danger },
 
   legend: {
     backgroundColor: colors.surface,

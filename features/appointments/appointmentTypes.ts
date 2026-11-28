@@ -193,6 +193,8 @@ export interface AppointmentOutcomeSaleOrderPlan {
   lrpProgram: LrpProgramValue | null
   // AUTO-SKIP-1 — relances automatiques décochées dans la fenêtre de clôture.
   skippedAutomationRuleIds?: string[]
+  // Canal choisi dans la clôture pour chaque relance de commande (id de règle → canal).
+  automationChannels?: Record<string, NextActionType>
 }
 export interface AppointmentOutcomeRecommendationPlan {
   productName: string
@@ -209,11 +211,15 @@ export interface AppointmentOutcomePersonalFollowupPlan {
   title: string
   dueDate: string
   comment: string | null
+  // Message prêt à envoyer (message de la règle « RDV complété » quand la relance la reprend).
+  messageBody?: string | null
 }
 export interface AppointmentOutcomeActionPlan {
   saleOrder: AppointmentOutcomeSaleOrderPlan | null
   recommendation: AppointmentOutcomeRecommendationPlan | null
   personalFollowup: AppointmentOutcomePersonalFollowupPlan | null
+  // Relance « répondre au client » (freins / besoins notés sur le RDV), créée à la clôture.
+  replyFollowup?: AppointmentOutcomePersonalFollowupPlan | null
   linkExistingAppointmentId: string | null
 }
 
@@ -519,6 +525,8 @@ export interface PostCompletionPlanItem {
   key: PostCompletionPlanKey
   create: boolean
   delayDays: number
+  // Intitulé choisi dans la clôture (tâche « répondre au client » : freins et/ou besoins).
+  title?: string
 }
 
 export type PostCompletionPlan = PostCompletionPlanItem[]

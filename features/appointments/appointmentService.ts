@@ -491,7 +491,7 @@ export async function ensurePostCompletionActions(
             appointment_id: appointmentId,
             client_id:      clientId,
             user_id:        user.id,
-            title:          'Répondre aux freins exprimés',
+            title:          objectionItem?.title ?? 'Répondre aux freins exprimés',
             task_type:      'follow_up',
             priority:       'high',
             status:         'pending',
@@ -677,6 +677,17 @@ export async function setAppointmentTaskDone(id: string, done: boolean): Promise
 // hook non consommé par aucun écran à ce jour — vérifié) : simple délégation, aucun second calcul.
 export async function completeTask(id: string): Promise<void> {
   return setAppointmentTaskDone(id, true)
+}
+
+export async function updateTask(id: string, patch: { title?: string; due_at?: string | null }): Promise<AppointmentTask> {
+  const { data, error } = await supabase
+    .from('appointment_tasks')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .select('id, appointment_id, user_id, client_id, title, task_type, priority, status, due_at, completed_at, created_at, updated_at')
+    .single()
+  if (error) throw new Error(error.message)
+  return data
 }
 
 export async function deleteTask(id: string): Promise<void> {

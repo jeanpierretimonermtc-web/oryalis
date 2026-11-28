@@ -19,7 +19,7 @@ import {
   completeTask,
   setAppointmentTaskDone,
   fetchTasksForAppointment,
-  deleteTask,
+  deleteTask, updateTask,
 } from './appointmentService'
 import type {
   Appointment,
@@ -253,6 +253,17 @@ export function useAppointmentDetail(id: string | null) {
     }
   }, [id])
 
+  const editTask = useCallback(async (taskId: string, patch: { title?: string; due_at?: string | null }): Promise<boolean> => {
+    try {
+      const updated = await updateTask(taskId, patch)
+      setAppointment(prev => prev ? { ...prev, tasks: prev.tasks.map(t => t.id === taskId ? updated : t) } : prev)
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur modification tâche')
+      return false
+    }
+  }, [])
+
   const removeTask = useCallback(async (taskId: string): Promise<boolean> => {
     try {
       await deleteTask(taskId)
@@ -316,7 +327,7 @@ export function useAppointmentDetail(id: string | null) {
     }
   }, [id])
 
-  return { appointment, loading, error, reload: load, saveNotes, saveBusinessContext, addTask, setTaskDone, refreshTasks, removeTask, update, complete, retryPostCompletion, cancel }
+  return { appointment, loading, error, reload: load, saveNotes, saveBusinessContext, addTask, setTaskDone, refreshTasks, editTask, removeTask, update, complete, retryPostCompletion, cancel }
 }
 
 export function useAppointmentTasks() {

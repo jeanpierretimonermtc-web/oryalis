@@ -168,7 +168,7 @@ export async function createPersonalFollowup(
   userId: string,
   clientId: string,
   appointmentId: string,
-  input: { title: string; due_date: string; action_type: string; content?: string | null },
+  input: { title: string; due_date: string; action_type: string; content?: string | null; message_body?: string | null },
   closureActionKey?: string | null,
 ) {
   return createFollowup(userId, {
@@ -178,6 +178,7 @@ export async function createPersonalFollowup(
     done: false,
     action_type: input.action_type as any,
     content: input.content ?? null,
+    message_body: input.message_body ?? null,
     appointment_id: appointmentId,
     closure_action_key: closureActionKey ?? undefined,
   })
@@ -253,7 +254,7 @@ export async function applyOutcomePlanActions(
       // à jour d'une commande déjà existante (la garde de insertFollowup reste une protection
       // supplémentaire, pas la seule).
       if (created) {
-        await confirmOrderFollowups(userId, clientId, clientFirstName, isFirstOrder, undefined, appointmentId, order.id, plan.saleOrder.skippedAutomationRuleIds ?? [])
+        await confirmOrderFollowups(userId, clientId, clientFirstName, isFirstOrder, undefined, appointmentId, order.id, plan.saleOrder.skippedAutomationRuleIds ?? [], plan.saleOrder.automationChannels ?? {})
       }
       // LRP-4 §13/§19 — le programme contact n'avance JAMAIS sur une révision, seulement sur la
       // clôture initiale — identifié via actionKeyPrefix (':closure') plutôt que `created` :
@@ -311,6 +312,20 @@ export async function applyOutcomePlanActions(
     }
   }
 
+  if (plan.replyFollowup) {
+    try {
+      await createPersonalFollowup(userId, clientId, appointmentId, {
+        title: plan.replyFollowup.title,
+        due_date: plan.replyFollowup.dueDate,
+        action_type: plan.replyFollowup.actionType,
+        content: plan.replyFollowup.comment,
+      }, `${actionKeyPrefix}:reply_followup`)
+    } catch (e) {
+      console.error('[applyOutcomePlanActions.replyFollowup]', e)
+      warnings.personalFollowup = true
+    }
+  }
+
   if (plan.personalFollowup) {
     try {
       await createPersonalFollowup(userId, clientId, appointmentId, {
@@ -318,6 +333,7 @@ export async function applyOutcomePlanActions(
         due_date: plan.personalFollowup.dueDate,
         action_type: plan.personalFollowup.actionType,
         content: plan.personalFollowup.comment,
+        message_body: plan.personalFollowup.messageBody ?? null,
       }, `${actionKeyPrefix}:personal_followup`)
     } catch (e) {
       console.error('[applyOutcomePlanActions.personalFollowup]', e)

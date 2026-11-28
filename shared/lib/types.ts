@@ -86,6 +86,10 @@ export interface UserBusinessProfile {
   custom_lrp_name: string | null
   active_modules: ModuleKey[]
   automation_delays: Record<string, number>
+  // Canal choisi par règle de relance automatique (migration 20261128_automation_channels) ;
+  // absent tant que la migration n'est pas passée.
+  automation_channels?: Record<string, NextActionType>
+  automation_messages?: Record<string, string>
   // MEETING-MODE-1 — préremplissage des rendez-vous ("mon cabinet", "mon lien visio").
   office_address: string | null
   default_meeting_url: string | null

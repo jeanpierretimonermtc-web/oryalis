@@ -10,7 +10,7 @@ import {
 } from './statusLabelsService'
 import type {
   ClientStatus, ContactRole, LabelKey, ModuleKey, ActivityType, PipelineStage,
-  UserBusinessProfile,
+  UserBusinessProfile, NextActionType,
 } from '@/shared/lib/types'
 import { DEFAULT_STATUS_LABELS, DEFAULT_ROLE_LABELS } from '@/shared/lib/types'
 
@@ -56,6 +56,8 @@ type AppConfigCtx = {
    * condition dans les écrans — toujours passer par cette fonction. */
   getPipelineStageLabel: (stage: PipelineStage) => string
   getAutomationDelay: (ruleId: string, fallback: number) => number
+  getAutomationChannel: (ruleId: string, fallback: NextActionType) => NextActionType
+  getAutomationMessage: (ruleId: string, fallback: string) => string
   /** Nom affiché du programme de fidélité (ex. "LRP"), personnalisable par l'utilisateur. */
   getLrpName: () => string
 
@@ -63,6 +65,9 @@ type AppConfigCtx = {
   saveActivityType: (type: ActivityType, customBrand?: string | null) => Promise<void>
   toggleModule: (key: ModuleKey, active: boolean) => Promise<void>
   setAutomationDelay: (ruleId: string, days: number) => Promise<void>
+  setAutomationChannel: (ruleId: string, channel: NextActionType) => Promise<void>
+  /** null = retour au message d'origine de la règle. */
+  setAutomationMessage: (ruleId: string, message: string | null) => Promise<boolean>
   saveLrpName: (name: string | null) => Promise<void>
   saveMeetingDefaults: (patch: { office_address?: string | null; default_meeting_url?: string | null }) => Promise<void>
 
@@ -84,10 +89,14 @@ const AppConfigContext = createContext<AppConfigCtx>({
   getRoleLabel:      (k) => DEFAULT_ROLE_LABELS[k] ?? k,
   getPipelineStageLabel: (stage) => SHARED_PIPELINE_ROLE_STAGES.has(stage) ? (DEFAULT_ROLE_LABELS[stage as ContactRole] ?? stage) : stage,
   getAutomationDelay: (_ruleId, fallback) => fallback,
+  getAutomationChannel: (_ruleId, fallback) => fallback,
+  getAutomationMessage: (_ruleId, fallback) => fallback,
   getLrpName:        () => 'LRP',
   saveActivityType:  async () => {},
   toggleModule:      async () => {},
   setAutomationDelay: async () => {},
+  setAutomationChannel: async () => {},
+  setAutomationMessage: async () => false,
   saveLrpName:       async () => {},
   saveMeetingDefaults: async () => {},
   saveLabel:         async () => {},
@@ -147,6 +156,14 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   const getAutomationDelay = useCallback((ruleId: string, fallback: number): number =>
     profile.automation_delays[ruleId] ?? fallback
   , [profile.automation_delays])
+
+  const getAutomationChannel = useCallback((ruleId: string, fallback: NextActionType): NextActionType =>
+    profile.automation_channels?.[ruleId] ?? fallback
+  , [profile.automation_channels])
+
+  const getAutomationMessage = useCallback((ruleId: string, fallback: string): string =>
+    profile.automation_messages?.[ruleId] ?? fallback
+  , [profile.automation_messages])
 
   const getLrpName = useCallback((): string =>
     profile.custom_lrp_name?.trim() || 'LRP'
@@ -213,6 +230,32 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
     } catch (e) { console.error('[setAutomationDelay]', e) }
   }, [userId, profile])
 
+  const setAutomationChannel = useCallback(async (ruleId: string, channel: NextActionType) => {
+    if (!userId) return
+    try {
+      const updated = await upsertBusinessProfile(userId, {
+        ...profile,
+        automation_channels: { ...(profile.automation_channels ?? {}), [ruleId]: channel },
+      })
+      setProfile(updated)
+    } catch (e) { console.error('[setAutomationChannel]', e) }
+  }, [userId, profile])
+
+  const setAutomationMessage = useCallback(async (ruleId: string, message: string | null): Promise<boolean> => {
+    if (!userId) return false
+    try {
+      const next = { ...(profile.automation_messages ?? {}) }
+      if (message === null) delete next[ruleId]
+      else next[ruleId] = message
+      const updated = await upsertBusinessProfile(userId, { ...profile, automation_messages: next })
+      setProfile(updated)
+      return true
+    } catch (e) {
+      console.error('[setAutomationMessage]', e)
+      return false
+    }
+  }, [userId, profile])
+
   // ── Status label writes ──────────────────────────────────────────────────────
 
   const saveLabel = useCallback(async (key: LabelKey, value: string) => {
@@ -244,8 +287,8 @@ export function AppConfigProvider({ children }: { children: ReactNode }) {
   return (
     <AppConfigContext.Provider value={{
       profile, labels, loading,
-      isModuleActive, getStatusLabel, getRoleLabel, getPipelineStageLabel, getAutomationDelay, getLrpName,
-      saveActivityType, toggleModule, setAutomationDelay, saveLrpName, saveMeetingDefaults,
+      isModuleActive, getStatusLabel, getRoleLabel, getPipelineStageLabel, getAutomationDelay, getAutomationChannel, getAutomationMessage, getLrpName,
+      saveActivityType, toggleModule, setAutomationDelay, setAutomationChannel, setAutomationMessage, saveLrpName, saveMeetingDefaults,
       saveLabel, applyActivityPreset, resetLabels,
       reload: load,
     }}>

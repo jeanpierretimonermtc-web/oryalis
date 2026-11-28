@@ -26,7 +26,7 @@ import { useClientBrands } from '@/features/brands/useBrands'
 import { BrandAvatar, BrandPill } from '@/features/brands/BrandPill'
 import { ContactBrandsCard } from '@/features/brands/ContactBrandsCard'
 import { BrandLoyaltySection } from '@/features/brands/BrandLoyaltySection'
-import type { Followup } from '@/shared/lib/types'
+import type { Followup, NextActionType } from '@/shared/lib/types'
 import { useRecommendations } from '@/features/recommendations/useRecommendations'
 import { useClientInteractions } from '@/features/interactions/useInteractions'
 import { useClientOrders } from '@/features/orders/useOrders'
@@ -57,7 +57,7 @@ import { CalendarPickerModal } from '@/shared/components/ui/CalendarPickerModal'
 import { AnchoredMenu } from '@/shared/components/ui/AnchoredMenu'
 import { OpenActionLink } from '@/shared/components/ui/OpenActionLink'
 import type { CalendarBusyAppointment } from '@/shared/components/ui/CalendarPickerModal'
-import { fetchBusyAppointments, fetchAppointmentById, setAppointmentTaskDone, fetchDoneTasksByClient, countDoneTasksByClient } from '@/features/appointments/appointmentService'
+import { fetchBusyAppointments, fetchAppointmentById, setAppointmentTaskDone, fetchDoneTasksByClient, countDoneTasksByClient, createTask } from '@/features/appointments/appointmentService'
 import type { AppointmentTask } from '@/features/appointments/appointmentTypes'
 import { CompleteToggle } from '@/shared/components/ui/CompleteToggle'
 import { buildClientSummaryTemplate } from '@/features/messages/templates'
@@ -409,6 +409,23 @@ export default function ClientDetailScreen() {
   // Fix — si "Terminées" est actuellement dépliée, la rafraîchir aussi (pas seulement son
   // compteur) pour que la tâche tout juste terminée y apparaisse immédiatement, sans attendre un
   // nouveau dépliement manuel.
+  async function handleAddSuiviTask() {
+    const title = suiviTaskTitle.trim()
+    if (!title) return
+    const due = new Date()
+    due.setDate(due.getDate() + Math.max(0, parseInt(suiviTaskDays, 10) || 0))
+    due.setHours(9, 0, 0, 0)
+    try {
+      await createTask({ title, task_type: 'other', client_id: id, due_at: due.toISOString() })
+      setSuiviTaskTitle('')
+      setSuiviTaskDays('2')
+      setSuiviTaskFormOpen(false)
+      refreshClientTasks()
+    } catch (e) {
+      console.error('[clients.addTask]', e)
+    }
+  }
+
   async function handleCompleteClientTask(taskId: string) {
     await setAppointmentTaskDone(taskId, true)
     refreshClientTasks()
@@ -448,6 +465,9 @@ export default function ClientDetailScreen() {
   // second chemin de clôture direct pour cette action.
   const [completingFollowup, setCompletingFollowup] = useState<Followup | null>(null)
   const [actingFollowup, setActingFollowup] = useState<Followup | null>(null)
+  const [suiviTaskFormOpen, setSuiviTaskFormOpen] = useState(false)
+  const [suiviTaskTitle, setSuiviTaskTitle] = useState('')
+  const [suiviTaskDays, setSuiviTaskDays] = useState('2')
   const [showRescheduleCal, setShowRescheduleCal]   = useState(false)
   const [rescheduleBusyDays, setRescheduleBusyDays] = useState<CalendarBusyAppointment[]>([])
   const [rescheduleDuration, setRescheduleDuration] = useState(60)
@@ -1200,6 +1220,288 @@ export default function ClientDetailScreen() {
   // Identité, prochaine action, KPI, actions rapides — regroupés une seule fois ici pour
   // pouvoir être rendus soit dans la colonne latérale persistante (desktop), soit en tête
   // du fil unique (mobile), sans dupliquer le JSX.
+  // ── SUIVI-2 : une seule liste « À faire » (relances, étapes d'accompagnement, tâches, RDV) ──
+  type SuiviEntry = {
+    key: string
+    date: string | null
+    kind: 'followup' | 'care' | 'task' | 'appointment' | 'debrief'
+    title: string
+    sub: string
+    channel: NextActionType | null
+    isNext: boolean
+    action: { label: string; onPress: () => void } | null
+    onOpen: () => void
+  }
+  const suiviToday = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  const dayOf = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+  const suiviEntries: SuiviEntry[] = []
+  for (const f of followupGroups.todo) {
+    const isCare = !!f.care_journey_id
+    const kind = followupActionKind(f)
+    suiviEntries.push({
+      key: `f-${f.id}`,
+      date: f.due_date.slice(0, 10),
+      kind: isCare ? 'care' : 'followup',
+      title: f.title ?? f.content ?? '',
+      sub: f.awaiting_reply_since ? awaitingReplyLabel(f, contactFirstName, t) ?? '' : isCare ? (careJourney?.label ?? t('care.eyebrow')) : t('clients.suivi_kind_followup'),
+      channel: f.action_type,
+      isNext: isCurrentNextAction('followup', f.id),
+      action: kind ? { label: followupActionLabel(f, t), onPress: () => setActingFollowup(f) } : null,
+      onOpen: () => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`),
+    })
+  }
+  for (const tk of activeClientTaskItems) {
+    suiviEntries.push({
+      key: `t-${tk.id}`,
+      date: tk.dueAt ? dayOf(tk.dueAt) : null,
+      kind: 'task',
+      title: tk.title,
+      sub: tk.appointmentDate ? `${t('appointments.task_internal')} · ${t('clients.tab_rdv')} ${formatDate(tk.appointmentDate, locale, { day: '2-digit', month: 'short' })}` : t('appointments.task_internal'),
+      channel: null,
+      isNext: false,
+      action: { label: `✓ ${t('clients.finish_action')}`, onPress: () => handleCompleteClientTask(tk.id) },
+      onOpen: () => { if (tk.appointmentId) router.push(`/(app)/appointments/${tk.appointmentId}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any) },
+    })
+  }
+  for (const appt of apptGroups.toDebrief) {
+    suiviEntries.push({
+      key: `d-${appt.id}`,
+      date: dayOf(appt.start_at),
+      kind: 'debrief',
+      title: appt.title,
+      sub: t('clients.suivi_to_debrief'),
+      channel: 'rdv',
+      isNext: isCurrentNextAction('appointment', appt.id),
+      action: { label: `${t('clients.debrief_action')} ›`, onPress: () => router.push(`/(app)/appointments/${appt.id}?debrief=1&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any) },
+      onOpen: () => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any),
+    })
+  }
+  for (const appt of apptGroups.upcoming) {
+    suiviEntries.push({
+      key: `a-${appt.id}`,
+      date: dayOf(appt.start_at),
+      kind: 'appointment',
+      title: appt.title,
+      sub: `${t('clients.tab_rdv')} · ${formatTime(appt.start_at)}`,
+      channel: 'rdv',
+      isNext: isCurrentNextAction('appointment', appt.id),
+      action: null,
+      onOpen: () => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any),
+    })
+  }
+  suiviEntries.sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999'))
+  const suiviBuckets = {
+    overdue: suiviEntries.filter(e => e.date !== null && e.date < suiviToday),
+    today: suiviEntries.filter(e => e.date === suiviToday),
+    upcoming: suiviEntries.filter(e => e.date === null || e.date > suiviToday),
+  }
+  const friendlyDay = (date: string | null): string => {
+    if (!date) return t('clients.suivi_no_date')
+    const diff = Math.round((new Date(`${date}T12:00:00`).getTime() - new Date(`${suiviToday}T12:00:00`).getTime()) / 86400000)
+    if (diff === 0) return t('clients.rel_today')
+    if (diff === 1) return t('clients.rel_tomorrow')
+    if (diff === -1) return t('clients.history_yesterday')
+    if (diff < 0) return t('clients.history_days_ago', { count: -diff })
+    if (diff <= 14) return t('clients.rel_in_days', { count: diff })
+    return formatDate(`${date}T12:00:00`, locale, { day: '2-digit', month: 'short' })
+  }
+  const entryIcon = (e: SuiviEntry) => {
+    if (e.kind === 'task') return <Text style={styles.suiviEntryEmoji}>📝</Text>
+    if (e.kind === 'appointment' || e.kind === 'debrief') return <Text style={styles.suiviEntryEmoji}>📅</Text>
+    if (e.channel === 'whatsapp') return <LineIcon name="whatsapp" size={16} color={colors.text} />
+    const emoji = e.channel === 'call' ? '📞' : e.channel === 'sms' ? '📱' : e.channel === 'email' ? '✉️' : e.kind === 'care' ? '🌱' : '🔔'
+    return <Text style={styles.suiviEntryEmoji}>{emoji}</Text>
+  }
+
+  const suiviTodoSection = (
+    <View style={styles.suiviGroup}>
+      <Text style={styles.suiviGroupTitle}>{t('clients.suivi_group_todo')}</Text>
+      <View style={styles.suiviTodoCard}>
+        {suiviEntries.length === 0 ? <Text style={styles.suiviNone}>{t('clients.suivi_nothing_todo')}</Text> : null}
+        {(['overdue', 'today', 'upcoming'] as const).map(bucket => {
+          const entries = suiviBuckets[bucket]
+          if (entries.length === 0) return null
+          const tone = bucket === 'overdue' ? colors.danger : bucket === 'today' ? colors.warning : colors.primary
+          return (
+            <View key={bucket} style={styles.suiviBucket}>
+              <Text style={[styles.suiviBucketTitle, { color: tone }]}>
+                {bucket === 'overdue' ? '🔴' : bucket === 'today' ? '🟠' : '🔵'} {t(`clients.suivi_bucket_${bucket}`)} · {entries.length}
+              </Text>
+              {entries.map(e => (
+                <TouchableOpacity key={e.key} style={[styles.suiviEntry, { borderLeftColor: tone }]} onPress={e.onOpen} activeOpacity={0.8}>
+                  <View style={styles.suiviEntryIcon}>{entryIcon(e)}</View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.suiviEntryTitle} numberOfLines={2}>{e.title}</Text>
+                    <Text style={styles.suiviEntrySub} numberOfLines={1}>
+                      <Text style={{ color: tone, fontFamily: fonts.semibold }}>{friendlyDay(e.date)}</Text>
+                      {e.sub ? ` · ${e.sub}` : ''}
+                    </Text>
+                  </View>
+                  {e.isNext ? <Text style={styles.suiviNextTag}>{t('clients.suivi_next_tag')}</Text> : null}
+                  {e.action ? (
+                    <TouchableOpacity style={[styles.suiviEntryBtn, bucket === 'overdue' && { backgroundColor: colors.danger }]} onPress={e.action.onPress} activeOpacity={0.85}>
+                      <Text style={styles.suiviEntryBtnText} numberOfLines={1}>{e.action.label}</Text>
+                    </TouchableOpacity>
+                  ) : <Text style={styles.suiviEntryChevron}>›</Text>}
+                </TouchableOpacity>
+              ))}
+            </View>
+          )
+        })}
+
+        {suiviTaskFormOpen ? (
+          <View style={styles.suiviTaskForm}>
+            <TextInput
+              style={styles.suiviTaskInput}
+              value={suiviTaskTitle}
+              onChangeText={setSuiviTaskTitle}
+              onSubmitEditing={handleAddSuiviTask}
+              placeholder={t('appointments.add_task_placeholder')}
+              placeholderTextColor={colors.textTertiary}
+              autoFocus
+            />
+            <View style={styles.suiviTaskFormRow}>
+              <Text style={styles.suiviEntrySub}>J+</Text>
+              <TextInput
+                style={[styles.suiviTaskInput, { width: 60, textAlign: 'center' }]}
+                value={suiviTaskDays}
+                onChangeText={v => setSuiviTaskDays(v.replace(/\D/g, '').slice(0, 3))}
+                keyboardType="number-pad"
+              />
+              <View style={{ flex: 1 }} />
+              <TouchableOpacity onPress={() => { setSuiviTaskFormOpen(false); setSuiviTaskTitle('') }} activeOpacity={0.7}>
+                <Text style={styles.suiviViewAll}>{t('common.cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.suiviEntryBtn, !suiviTaskTitle.trim() && { opacity: 0.5 }]} onPress={handleAddSuiviTask} disabled={!suiviTaskTitle.trim()} activeOpacity={0.85}>
+                <Text style={styles.suiviEntryBtnText}>{t('appointments.closure_free_product_add')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.suiviAddRow}>
+          <TouchableOpacity style={styles.suiviAddBtn} onPress={() => router.push(`/(app)/clients/${id}/followups`)} activeOpacity={0.75}>
+            <Text style={styles.suiviAddBtnText}>＋ {t('clients.suivi_add_followup')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.suiviAddBtn} onPress={() => router.push(`/(app)/appointments/new?clientId=${id}&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)} activeOpacity={0.75}>
+            <Text style={styles.suiviAddBtnText}>📅 {t('clients.suivi_add_appointment')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.suiviAddBtn} onPress={() => setSuiviTaskFormOpen(true)} activeOpacity={0.75}>
+            <Text style={styles.suiviAddBtnText}>📝 {t('clients.suivi_add_task')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  )
+
+  // Historique : RDV passés et relances terminées, les plus récents d'abord ; replié.
+  const historyEntries = [
+    ...apptGroups.past.map(a => ({ key: `ha-${a.id}`, date: a.start_at, icon: a.status === 'completed' ? '✓' : a.status === 'cancelled' ? '✕' : '!', text: `📅 ${a.title}`, status: t(`appointment_statuses.${a.status}` as any), strike: a.status === 'cancelled', onPress: () => router.push(`/(app)/appointments/${a.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any) })),
+    ...followupGroups.done.map(f => ({ key: `hf-${f.id}`, date: f.due_date, icon: f.cancelled_at ? '✕' : '✓', text: `🔔 ${f.title ?? f.content ?? ''}`, status: f.cancelled_at ? t('care.status_cancelled') : t('care.status_done'), strike: !!f.cancelled_at, onPress: () => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`) })),
+  ].sort((a, b) => b.date.localeCompare(a.date))
+  const suiviHistorySection = historyEntries.length > 0 || doneTasksCount > 0 ? (
+    <View style={styles.suiviGroup}>
+      <TouchableOpacity style={styles.suiviHistoryToggle} onPress={() => setPastApptsOpen(v => !v)} activeOpacity={0.7}>
+        <Text style={styles.suiviGroupTitle}>{t('clients.suivi_history_title')} · {historyEntries.length} {pastApptsOpen ? '▴' : '▾'}</Text>
+      </TouchableOpacity>
+      <View style={styles.suiviTodoCard}>
+        {(pastApptsOpen ? historyEntries.slice(0, 30) : historyEntries.slice(0, 3)).map(h => (
+          <TouchableOpacity key={h.key} style={styles.compactRow} onPress={h.onPress} activeOpacity={0.7}>
+            <Text style={styles.compactIcon}>{h.icon}</Text>
+            <Text style={[styles.compactText, h.strike && styles.listCardDateStrike]} numberOfLines={1}>
+              {fmtShort(h.date, locale)} · {h.text}
+            </Text>
+            <Text style={styles.compactStatus}>{h.status}</Text>
+          </TouchableOpacity>
+        ))}
+        {!pastApptsOpen && historyEntries.length > 3 ? (
+          <TouchableOpacity onPress={() => setPastApptsOpen(true)} activeOpacity={0.7}>
+            <Text style={styles.suiviViewAll}>{t('clients.suivi_history_more', { count: historyEntries.length - 3 })}</Text>
+          </TouchableOpacity>
+        ) : null}
+            {/* TASK-RDV-1 §10/§11 — traçabilité des tâches terminées : secondaire, repliée par
+                défaut, jamais affichée si aucune tâche terminée n'existe (§10 — pas de section
+                vide). Un clic sur une tâche terminée la rouvre via la même fonction métier que la
+                fiche RDV (§11 — aucune logique séparée). */}
+            {doneTasksCount > 0 ? (
+              <View style={styles.todoBlockWrap}>
+                <TouchableOpacity style={styles.doneTasksToggle} onPress={toggleDoneTasksSection} activeOpacity={0.75}>
+                  <Text style={styles.doneTasksToggleText}>
+                    {t('clients.tasks_done_title')} ({doneTasksCount}) {showDoneTasks ? '▴' : '▾'}
+                  </Text>
+                </TouchableOpacity>
+                {showDoneTasks ? (
+                  <View style={styles.todoBlock}>
+                    {doneTasksLoading ? (
+                      <ActivityIndicator color={colors.primary} />
+                    ) : (
+                      doneClientTasks.map(tk => {
+                        const appointmentDate = tk.appointment_id ? apptStartById[tk.appointment_id] ?? null : null
+                        return (
+                          <View key={tk.id} style={styles.clientTaskRow}>
+                            <CompleteToggle
+                              done
+                              onPress={() => handleReopenClientTask(tk.id)}
+                              activeLabel={t('clients.finish_action')}
+                              doneLabel={t('followups.done')}
+                              accessibilityLabel={`${t('appointments.task_reopen_action')} — ${tk.title}`}
+                              accessibilityHint={t('appointments.task_reopen_action')}
+                            />
+                            <View style={styles.clientTaskInfo}>
+                              <Text style={[styles.clientTaskTitle, styles.timelineTitleDone]} numberOfLines={2}>{tk.title}</Text>
+                              {appointmentDate ? (
+                                <Text style={styles.clientTaskMeta} numberOfLines={1}>
+                                  {t('clients.tab_rdv')} {formatDate(appointmentDate, locale, { day: '2-digit', month: 'short' })}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {tk.appointment_id ? (
+                              <OpenActionLink
+                                label={t('common.open')}
+                                onPress={() => router.push(`/(app)/appointments/${tk.appointment_id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
+                                accessibilityLabel={`${t('common.open')} ${tk.title}`}
+                              />
+                            ) : null}
+                          </View>
+                        )
+                      })
+                    )}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+  
+        </View>
+    </View>
+  ) : null
+
+  // Activité commerciale : une ligne de chiffres, chacun mène à sa liste.
+  const suiviActivityRow = (
+    <View style={styles.suiviGroup}>
+      <Text style={styles.suiviGroupTitle}>{t('clients.suivi_group_activity')}</Text>
+      <View style={styles.suiviStatsRow}>
+        <TouchableOpacity style={styles.suiviStat} onPress={() => router.push(`/(app)/clients/${id}/interactions`)} activeOpacity={0.8}>
+          <Text style={styles.suiviStatValue}>💬 {interactions.length}</Text>
+          <Text style={styles.suiviStatLabel} numberOfLines={1}>
+            {lastCompletedInteraction ? t('clients.suivi_stat_interactions_last', { date: fmtShort(lastCompletedInteraction.completed_at!, locale) }) : t('clients.tab_interactions')}
+          </Text>
+        </TouchableOpacity>
+        {isModuleActive('products') ? (
+          <TouchableOpacity style={styles.suiviStat} onPress={() => router.push(`/(app)/clients/${id}/recommendations`)} activeOpacity={0.8}>
+            <Text style={styles.suiviStatValue}>⭐ {activeRecommendations.length}</Text>
+            <Text style={styles.suiviStatLabel} numberOfLines={1}>{t('clients.suivi_stat_recos')}</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity style={styles.suiviStat} onPress={() => router.push(`/(app)/clients/${id}/orders`)} activeOpacity={0.8}>
+          <Text style={styles.suiviStatValue}>🛒 {orders.length}</Text>
+          <Text style={styles.suiviStatLabel} numberOfLines={1}>
+            {validCustomerOrders.length > 0 ? t('clients.suivi_stat_orders_amount', { amount: validOrdersTotal.toFixed(0) }) : t('clients.tab_orders')}
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  )
+
   const heroSection = (
     <>
           {/* ── Hero (compact) ───────────────────────────────────── */}
@@ -1235,12 +1537,9 @@ export default function ClientDetailScreen() {
               <View style={styles.heroIdentity}>
                 <View style={styles.heroNameRow}>
                   <Text style={styles.heroName} numberOfLines={1}>{client.full_name}</Text>
-                  {showBrandName && brandLinks.length > 0 ? (
-                    <View style={styles.heroBrandMarks}>
-                      {brandLinks.map(link => <BrandAvatar key={link.id} brand={link.brand} size={20} />)}
-                    </View>
-                  ) : null}
+                  {client.is_vip ? <Text style={styles.heroVipStar} accessibilityLabel={t('clients.vip_badge')}>⭐</Text> : null}
                 </View>
+                {client.client_type ? <Text style={styles.heroClientType} numberOfLines={1}>{client.client_type}</Text> : null}
                 <View style={styles.heroBadges}>
                   {/* DESIGN-A — même règle que la liste : l'état du suivi ne s'affiche que s'il
                       appelle une attention ("À jour" se confondait avec le vert du rôle Client). */}
@@ -1248,13 +1547,6 @@ export default function ClientDetailScreen() {
                     <View style={[styles.heroPill, { backgroundColor: sc.bg }]}>
                       <Text style={[styles.heroPillText, { color: sc.text }]}>
                         {relationshipHealthLabel(health, t).toUpperCase()}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {client.is_vip ? (
-                    <View style={[styles.heroPill, { backgroundColor: statusColors.vip.bg }]}>
-                      <Text style={[styles.heroPillText, { color: statusColors.vip.text }]}>
-                        {t('clients.vip_badge').toUpperCase()}
                       </Text>
                     </View>
                   ) : null}
@@ -1286,13 +1578,6 @@ export default function ClientDetailScreen() {
                       </View>
                     )
                   })}
-                  {client.client_type ? (
-                    <View style={[styles.heroPill, { backgroundColor: colors.surfaceContainerHighest, maxWidth: 160 }]}>
-                      <Text style={[styles.heroPillText, { color: colors.textSecondary }]} numberOfLines={1}>
-                        {client.client_type.toUpperCase()}
-                      </Text>
-                    </View>
-                  ) : null}
                   {/* DESIGN-B — l'étape du parcours commercial remplace l'ancienne carte "Parcours"
                       de la Synthèse : une pastille neutre suffit. */}
                   {/* STATUS-1 — l'étape ne s'affiche que pour un prospect (ou un contact perdu) :
@@ -1632,143 +1917,8 @@ export default function ClientDetailScreen() {
             steps={careSteps}
             onCompleteStep={setCompletingFollowup}
             onChanged={() => { refreshCare(); refresh(); refreshFollowups() }}
+            nextActionFollowupId={client.next_action_source === 'followup' ? client.next_action_source_id : null}
           />
-
-          {/* ── CONTACT-4.1 : "Autres actions" — le reste des actions concrètes en
-              retard/aujourd'hui, hors ressource déjà représentée par "Action prioritaire"
-              ci-dessus (isCurrentNextAction) ── */}
-          {todoItems.length > 0 ? (
-            <View style={styles.todoBlockWrap}>
-              <View style={styles.todoBlock}>
-                <Text style={styles.todoBlockTitle}>{t('clients.other_actions_title')} · {todoItems.length}</Text>
-                {todoItems.slice(0, 3).map(item => {
-                  const urgColor = item.urgency === 'overdue' ? NEXT_ACTION_COLOR.overdue : NEXT_ACTION_COLOR.today
-                  const kindLabel = t(TODO_KIND_LABEL_KEY[item.kind])
-                  const text = item.urgency === 'overdue'
-                    ? `${kindLabel} ${t('clients.next_action_overdue').toLowerCase()} · ${relativeDayLabel(item.date, t)}`
-                    : `${kindLabel} ${t('clients.timeline_today').toLowerCase()}`
-                  return (
-                    <TouchableOpacity
-                      key={item.id}
-                      style={styles.todoRow}
-                      onPress={item.onPress}
-                      activeOpacity={0.75}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${t('common.open')} ${text}`}
-                    >
-                      <Text style={styles.todoRowEmoji}>{item.urgency === 'overdue' ? '🔴' : '🟠'}</Text>
-                      <Text style={[styles.todoRowText, { color: urgColor.fg }]} numberOfLines={1}>{text}</Text>
-                      <OpenActionLink label={t('common.open')} interactive={false} />
-                    </TouchableOpacity>
-                  )
-                })}
-                {todoItems.length > 3 ? (
-                  <Text style={styles.todoMore}>+{todoItems.length - 3} {t('dashboard.other_actions')}</Text>
-                ) : null}
-              </View>
-            </View>
-          ) : null}
-
-          {/* ── CONTACT-RDV-TASKS/P3 : "Tâches à faire" — appointment_tasks actives liées à ce
-              contact, visibles et actionnables sans retrouver le RDV source. Section distincte
-              de "Autres actions" (Option B retenue après audit, cf. rapport) : les tâches ne
-              partagent ni le filtre strict retard/aujourd'hui, ni next_action_* (qui ne les
-              inclut jamais). Masquée si aucune tâche active (§34 — pas de section vide). ── */}
-          {activeClientTaskItems.length > 0 ? (
-            <View style={styles.todoBlockWrap}>
-              <View style={styles.todoBlock}>
-                <Text style={styles.todoBlockTitle}>{t('clients.tasks_todo_title')} · {activeClientTaskItems.length}</Text>
-                {activeClientTaskItems.map(item => {
-                  const metaParts: string[] = []
-                  if (item.overdue) metaParts.push(t('clients.next_action_overdue'))
-                  else if (item.today) metaParts.push(t('clients.timeline_today'))
-                  else if (item.dueAt) metaParts.push(relativeDayLabel(item.dueAt, t))
-                  if (item.appointmentDate) {
-                    metaParts.push(`${t('clients.tab_rdv')} ${formatDate(item.appointmentDate, locale, { day: '2-digit', month: 'short' })}`)
-                  }
-                  return (
-                    <View key={item.id} style={styles.clientTaskRow}>
-                      <CompleteToggle
-                        done={false}
-                        onPress={() => handleCompleteClientTask(item.id)}
-                        activeLabel={t('clients.finish_action')}
-                        doneLabel={t('followups.done')}
-                        accessibilityLabel={`${t('clients.finish_action')} — ${item.title}`}
-                        accentColor={item.overdue ? colors.danger : undefined}
-                      />
-                      <View style={styles.clientTaskInfo}>
-                        <Text style={styles.clientTaskTitle} numberOfLines={2}>{item.title}</Text>
-                        {metaParts.length > 0 ? (
-                          <Text style={[styles.clientTaskMeta, item.overdue && { color: colors.danger }]} numberOfLines={1}>
-                            {metaParts.join(' · ')}
-                          </Text>
-                        ) : null}
-                      </View>
-                      {item.appointmentId ? (
-                        <OpenActionLink
-                          label={t('common.open')}
-                          onPress={() => router.push(`/(app)/appointments/${item.appointmentId}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                          accessibilityLabel={`${t('common.open')} ${item.title}`}
-                        />
-                      ) : null}
-                    </View>
-                  )
-                })}
-              </View>
-            </View>
-          ) : null}
-
-          {/* TASK-RDV-1 §10/§11 — traçabilité des tâches terminées : secondaire, repliée par
-              défaut, jamais affichée si aucune tâche terminée n'existe (§10 — pas de section
-              vide). Un clic sur une tâche terminée la rouvre via la même fonction métier que la
-              fiche RDV (§11 — aucune logique séparée). */}
-          {doneTasksCount > 0 ? (
-            <View style={styles.todoBlockWrap}>
-              <TouchableOpacity style={styles.doneTasksToggle} onPress={toggleDoneTasksSection} activeOpacity={0.75}>
-                <Text style={styles.doneTasksToggleText}>
-                  {t('clients.tasks_done_title')} ({doneTasksCount}) {showDoneTasks ? '▴' : '▾'}
-                </Text>
-              </TouchableOpacity>
-              {showDoneTasks ? (
-                <View style={styles.todoBlock}>
-                  {doneTasksLoading ? (
-                    <ActivityIndicator color={colors.primary} />
-                  ) : (
-                    doneClientTasks.map(tk => {
-                      const appointmentDate = tk.appointment_id ? apptStartById[tk.appointment_id] ?? null : null
-                      return (
-                        <View key={tk.id} style={styles.clientTaskRow}>
-                          <CompleteToggle
-                            done
-                            onPress={() => handleReopenClientTask(tk.id)}
-                            activeLabel={t('clients.finish_action')}
-                            doneLabel={t('followups.done')}
-                            accessibilityLabel={`${t('appointments.task_reopen_action')} — ${tk.title}`}
-                            accessibilityHint={t('appointments.task_reopen_action')}
-                          />
-                          <View style={styles.clientTaskInfo}>
-                            <Text style={[styles.clientTaskTitle, styles.timelineTitleDone]} numberOfLines={2}>{tk.title}</Text>
-                            {appointmentDate ? (
-                              <Text style={styles.clientTaskMeta} numberOfLines={1}>
-                                {t('clients.tab_rdv')} {formatDate(appointmentDate, locale, { day: '2-digit', month: 'short' })}
-                              </Text>
-                            ) : null}
-                          </View>
-                          {tk.appointment_id ? (
-                            <OpenActionLink
-                              label={t('common.open')}
-                              onPress={() => router.push(`/(app)/appointments/${tk.appointment_id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                              accessibilityLabel={`${t('common.open')} ${tk.title}`}
-                            />
-                          ) : null}
-                        </View>
-                      )
-                    })
-                  )}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
 
           {/* ── Actions rapides — menu "+" (ACTION-2 / ACTION-2.1 / UI-POPOVER-2.1) ─── */}
           {/* UI-POPOVER-2.1 — même conteneur ancré sur toutes les plateformes désormais (plus
@@ -2227,436 +2377,9 @@ export default function ClientDetailScreen() {
             {/* ─ Suivi ─ */}
             {activeTab === 'suivi' && (
               <View style={styles.suiviGroupsWrap}>
-                {/* ── Groupe : À faire ─────────────────────────────────────── */}
-                <View style={styles.suiviGroup}>
-                  <Text style={styles.suiviGroupTitle}>{t('clients.suivi_group_todo')}</Text>
-                  <View style={[styles.tabColumns, isDesktopWeb && styles.tabColumnsDesktop]}>
-                    {/* SUIVI-GROUPS-1 — RDV : à débriefer + à venir en cartes pleines ; passés repliés,
-                        sur une ligne grisée. Le statut se lit d'un coup d'œil. */}
-                    <View style={[styles.suiviSection, isDesktopWeb && styles.tabColumnItem]}>
-                      <View style={styles.cardHeader}>
-                        <View style={[styles.iconBox, { backgroundColor: colors.primaryLight }]}><Calendar size={14} color={colors.primary} strokeWidth={2} /></View>
-                        <Text style={styles.cardTitle}>{t('clients.tab_rdv')}</Text>
-                        <TouchableOpacity style={styles.suiviViewAllBtn} onPress={() => router.push(`/(app)/clients/${id}/appointments`)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={styles.suiviViewAll}>{t('clients.view_all')}</Text>
-                        </TouchableOpacity>
-                      </View>
-                      {appointments.length > 0 ? (
-                        <Text style={styles.suiviCounts}>
-                          {[
-                            apptGroups.toDebrief.length ? t('clients.suivi_count_debrief', { count: apptGroups.toDebrief.length }) : null,
-                            t('clients.suivi_count_upcoming', { count: apptGroups.upcoming.length }),
-                            t('clients.suivi_count_past', { count: apptGroups.past.length }),
-                          ].filter(Boolean).join(' · ')}
-                        </Text>
-                      ) : null}
-                      {apptGroups.toDebrief.map(appt => {
-                        const late = daysUntil(appt.start_at) < 0
-                        const tone = late ? colors.danger : colors.warning
-                        return (
-                        <TouchableOpacity
-                          key={appt.id}
-                          style={[styles.listCard, styles.listCardAccent, { borderLeftColor: tone }]}
-                          onPress={() => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                          activeOpacity={0.8}
-                        >
-                          <View style={styles.listCardLeft}>
-                            <View style={styles.apptRowHeader}>
-                              <Text style={styles.listCardDate}>{formatDate(appt.start_at, locale)}</Text>
-                              <View style={[styles.apptStatusPill, { backgroundColor: tone + '22' }]}>
-                                <Text style={[styles.apptStatusPillText, { color: tone }]}>{t('clients.suivi_to_debrief')}</Text>
-                              </View>
-                            </View>
-                            <Text style={styles.listCardSub} numberOfLines={1}>{appt.title}</Text>
-                            <TouchableOpacity
-                              onPress={() => router.push(`/(app)/appointments/${appt.id}?debrief=1&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                              hitSlop={{ top: 6, bottom: 6, left: 4, right: 8 }}
-                            >
-                              <Text style={[styles.debriefCta, { color: tone }]}>{t('clients.debrief_action')} ›</Text>
-                            </TouchableOpacity>
-                          </View>
-                          <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                            <View style={styles.listCardBadge}>
-                              <Text style={styles.listCardBadgeText}>{formatTime(appt.start_at)}</Text>
-                            </View>
-                            <RemoteTimeBadge at={new Date(appt.start_at)} contactTz={client.timezone} size="xs" />
-                          </View>
-                        </TouchableOpacity>
-                        )
-                      })}
-                      {apptGroups.upcoming.slice(0, 3).map(appt => {
-                        const days = daysUntil(appt.start_at)
-                        const rel = days === 0 ? t('clients.rel_today') : days === 1 ? t('clients.rel_tomorrow') : t('clients.rel_in_days', { count: days })
-                        return (
-                          <TouchableOpacity
-                            key={appt.id}
-                            style={[styles.listCard, styles.listCardAccent, days === 0 && styles.listCardToday]}
-                            onPress={() => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                            activeOpacity={0.8}
-                          >
-                            <View style={styles.listCardLeft}>
-                              <View style={styles.apptRowHeader}>
-                                <Text style={styles.listCardDate}>{formatDate(appt.start_at, locale)}</Text>
-                                <Text style={styles.relLabel}>{rel}</Text>
-                                {/* APPT-BRAND-1 — marque du RDV. */}
-                                {(() => { const b = brandLinks.find(l => l.brand_id === appt.brand_id)?.brand; return b ? <BrandPill brand={b} size="sm" /> : null })()}
-                              </View>
-                              <Text style={styles.listCardSub} numberOfLines={1}>{appt.title}</Text>
-                              <Text style={styles.listCardContext} numberOfLines={1}>{t(`appointment_types.${appt.appointment_type}` as any)}</Text>
-                            </View>
-                            <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                              <View style={styles.listCardBadge}>
-                                <Text style={styles.listCardBadgeText}>{formatTime(appt.start_at)}</Text>
-                              </View>
-                              <RemoteTimeBadge at={new Date(appt.start_at)} contactTz={client.timezone} size="xs" />
-                            </View>
-                          </TouchableOpacity>
-                        )
-                      })}
-                      {appointments.length > 0 && apptGroups.toDebrief.length === 0 && apptGroups.upcoming.length === 0 ? (
-                        <Text style={styles.suiviNone}>{t('clients.suivi_no_upcoming_appt')}</Text>
-                      ) : null}
-                      {apptGroups.past.length > 0 ? (
-                        <>
-                          <TouchableOpacity style={styles.collapseToggle} onPress={() => setPastApptsOpen(v => !v)} activeOpacity={0.7}>
-                            <Text style={styles.collapseToggleText}>{t('clients.suivi_past_toggle', { count: apptGroups.past.length })} {pastApptsOpen ? '▴' : '▾'}</Text>
-                          </TouchableOpacity>
-                          {pastApptsOpen ? apptGroups.past.slice(0, 8).map(appt => {
-                            const icon = appt.status === 'completed' ? '✓' : appt.status === 'cancelled' ? '✕' : appt.status === 'no_show' ? '!' : '•'
-                            return (
-                              <TouchableOpacity
-                                key={appt.id}
-                                style={styles.compactRow}
-                                onPress={() => router.push(`/(app)/appointments/${appt.id}?returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                                activeOpacity={0.7}
-                              >
-                                <Text style={[styles.compactIcon, appt.status === 'no_show' && { color: colors.warning }]}>{icon}</Text>
-                                <Text style={[styles.compactText, appt.status === 'cancelled' && styles.listCardDateStrike]} numberOfLines={1}>
-                                  {fmtShort(appt.start_at, locale)} · {appt.title}
-                                </Text>
-                                <Text style={[styles.compactStatus, appt.status === 'no_show' && { color: colors.warning }]}>{t(`appointment_statuses.${appt.status}` as any)}</Text>
-                              </TouchableOpacity>
-                            )
-                          }) : null}
-                        </>
-                      ) : null}
-                      <TouchableOpacity
-                        style={styles.addRowBtn}
-                        onPress={() => router.push(`/(app)/appointments/new?clientId=${id}&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.addRowBtnText}>+ {t('appointments.add')}</Text>
-                      </TouchableOpacity>
-                    </View>
-
-                    {/* SUIVI-GROUPS-1 — Relances : à faire en haut, terminées repliées en dessous. */}
-                    <View style={[styles.suiviSection, isDesktopWeb && styles.tabColumnItem]}>
-                      <View style={styles.cardHeader}>
-                        <View style={[styles.iconBox, { backgroundColor: colors.warningLight }]}><Bell size={14} color={colors.warning} strokeWidth={2} /></View>
-                        <Text style={styles.cardTitle}>{t('clients.tab_followups')}</Text>
-                        <TouchableOpacity style={styles.suiviViewAllBtn} onPress={() => router.push(`/(app)/clients/${id}/followups`)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={styles.suiviViewAll}>{t('clients.view_all')}</Text>
-                        </TouchableOpacity>
-                      </View>
-                      {followups.length > 0 ? (
-                        <Text style={styles.suiviCounts}>
-                          {t('clients.suivi_count_todo', { count: followupGroups.todo.length })} · {t('clients.suivi_count_done', { count: followupGroups.done.length })}
-                        </Text>
-                      ) : null}
-                      {followupGroups.todo.slice(0, 3).map(f => {
-                        const followupUrgency = urgencyOf(f.due_date)
-                        return (
-                          <TouchableOpacity
-                            key={f.id}
-                            style={[
-                              styles.listCard,
-                              styles.listCardAccent,
-                              { borderLeftColor: followupUrgency === 'overdue' ? colors.danger : followupUrgency === 'today' ? colors.warning : colors.primary },
-                              followupUrgency === 'overdue' && styles.listCardOverdue,
-                              followupUrgency === 'today' && styles.listCardToday,
-                            ]}
-                            // NAV-FOCUS-1 — carte d'une relance précise (f.id), pas "Voir tout".
-                            onPress={() => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`)}
-                            activeOpacity={0.8}
-                          >
-                            <View style={styles.listCardLeft}>
-                              <Text style={styles.listCardDate}>{fmtShort(f.due_date, locale)}</Text>
-                              <Text style={styles.listCardSub} numberOfLines={2}>{f.title ?? f.content}</Text>
-                              {f.awaiting_reply_since ? <Text style={styles.listCardSub} numberOfLines={1}>{awaitingReplyLabel(f, contactFirstName, t)}</Text> : null}
-                            </View>
-                            {followupUrgency ? (
-                              <View style={styles.urgencyBadge}>
-                                <Text style={[styles.urgencyBadgeText, { color: followupUrgency === 'overdue' ? colors.danger : colors.warning }]}>
-                                  {t(followupUrgency === 'overdue' ? 'followups.overdue_badge' : 'followups.today_badge')}
-                                </Text>
-                              </View>
-                            ) : (
-                              <Text style={styles.relLabel}>{relativeDayLabel(f.due_date, t)}</Text>
-                            )}
-                          </TouchableOpacity>
-                        )
-                      })}
-                      {followups.length === 0 || followupGroups.todo.length === 0 ? (
-                        <Text style={styles.suiviNone}>{t('followups.none')}</Text>
-                      ) : null}
-                      {followupGroups.done.length > 0 ? (
-                        <>
-                          <TouchableOpacity style={styles.collapseToggle} onPress={() => setDoneFollowupsOpen(v => !v)} activeOpacity={0.7}>
-                            <Text style={styles.collapseToggleText}>{t('clients.suivi_done_toggle', { count: followupGroups.done.length })} {doneFollowupsOpen ? '▴' : '▾'}</Text>
-                          </TouchableOpacity>
-                          {doneFollowupsOpen ? followupGroups.done.slice(0, 8).map(f => (
-                            <TouchableOpacity key={f.id} style={styles.compactRow} onPress={() => router.push(`/(app)/clients/${id}/followups?focus=${f.id}`)} activeOpacity={0.7}>
-                              <Text style={styles.compactIcon}>{f.cancelled_at ? '✕' : '✓'}</Text>
-                              <Text style={[styles.compactText, styles.listCardDateStrike]} numberOfLines={1}>
-                                {fmtShort(f.due_date, locale)} · {f.title ?? f.content}
-                              </Text>
-                            </TouchableOpacity>
-                          )) : null}
-                        </>
-                      ) : null}
-                      <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/followups`)} activeOpacity={0.7}>
-                        <Text style={styles.addRowBtnText}>+ {t('followups.add')}</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </View>
-
-                {/* ── Groupe : Activité commerciale ────────────────────────── */}
-                <View style={styles.suiviGroup}>
-                  <Text style={styles.suiviGroupTitle}>{t('clients.suivi_group_activity')}</Text>
-                  <View style={[styles.tabColumns, isDesktopWeb && styles.tabColumnsDesktop]}>
-                    {/* Interactions */}
-                    <View style={[styles.suiviSection, isDesktopWeb && styles.tabColumnItemThird]}>
-                      <View style={styles.cardHeader}>
-                        <View style={[styles.iconBox, { backgroundColor: colors.secondaryLight }]}><MessageCircle size={14} color={colors.secondary} strokeWidth={2} /></View>
-                        <Text style={styles.cardTitle} numberOfLines={1}>{t('clients.tab_interactions')}</Text>
-                        {interactions.length > 0 ? (
-                          <View style={styles.sectionCountBadge}><Text style={styles.sectionCountBadgeText}>{interactions.length}</Text></View>
-                        ) : null}
-                        <TouchableOpacity style={styles.suiviViewAllBtn} onPress={() => router.push(`/(app)/clients/${id}/interactions`)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={styles.suiviViewAll} numberOfLines={1}>{t('clients.view_all')}</Text>
-                        </TouchableOpacity>
-                      </View>
-                      {/* Métrique fiable : dernière interaction COMPLÉTÉE uniquement (scheduled_at
-                          seul est ambigu — peut être future, passée, ou absent). Toujours affichée,
-                          valeur d'abord (date ou "0"), libellé ensuite, pour une hiérarchie homogène
-                          avec les autres cartes de ce groupe. */}
-                      <View style={styles.suiviMetricBlock}>
-                        {lastCompletedInteraction ? (
-                          <>
-                            <Text style={styles.suiviMetricValue}>{formatDate(lastCompletedInteraction.completed_at!, locale)}</Text>
-                            <Text style={styles.suiviMetricLabel}>{t('clients.metric_interactions_label')}</Text>
-                          </>
-                        ) : (
-                          <>
-                            <Text style={styles.suiviMetricValue}>0</Text>
-                            <Text style={styles.suiviMetricLabel}>{t('clients.metric_interactions_zero_label')}</Text>
-                          </>
-                        )}
-                        {interactions.length === 0 ? (
-                          <Text style={styles.suiviMetricNote}>{t('clients.metric_interactions_empty_desc')}</Text>
-                        ) : null}
-                      </View>
-                      {interactions.length === 0
-                        ? (
-                          <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/interactions`)} activeOpacity={0.7}>
-                            <Text style={styles.addRowBtnText}>+ {t('interactions.add')}</Text>
-                          </TouchableOpacity>
-                        )
-                        : <>
-                          {interactions
-                            .slice()
-                            .sort((a, b) => new Date(b.scheduled_at ?? 0).getTime() - new Date(a.scheduled_at ?? 0).getTime())
-                            .slice(0, 3)
-                            .map(item => {
-                              const interactionUrgency = (!item.completed_at && item.scheduled_at) ? urgencyOf(item.scheduled_at) : null
-                              return (
-                                <TouchableOpacity
-                                  key={item.id}
-                                  style={[
-                                    styles.listCard,
-                                    !!item.completed_at && styles.listCardDone,
-                                    interactionUrgency === 'overdue' && styles.listCardOverdue,
-                                    interactionUrgency === 'today' && styles.listCardToday,
-                                  ]}
-                                  // NAV-FOCUS-1 — carte d'une interaction précise (item.id), pas "Voir tout".
-                                  onPress={() => router.push(`/(app)/clients/${id}/interactions?focus=${item.id}`)}
-                                  activeOpacity={0.8}
-                                >
-                                  <View style={styles.listCardLeft}>
-                                    <Text style={styles.listCardDate}>
-                                      {item.scheduled_at
-                                        ? formatDate(item.scheduled_at, locale)
-                                        : '—'}
-                                    </Text>
-                                    {item.subject ? <Text style={styles.listCardSub} numberOfLines={2}>{item.subject}</Text> : null}
-                                  </View>
-                                  {interactionUrgency ? (
-                                    <View style={styles.urgencyBadge}>
-                                      <Text style={[styles.urgencyBadgeText, { color: interactionUrgency === 'overdue' ? colors.danger : colors.warning }]}>
-                                        {t(interactionUrgency === 'overdue' ? 'followups.overdue_badge' : 'followups.today_badge')}
-                                      </Text>
-                                    </View>
-                                  ) : (
-                                    <View style={styles.listCardBadge}>
-                                      <Text style={styles.listCardBadgeText}>{t(`interaction_types.${item.interaction_type}`)}</Text>
-                                    </View>
-                                  )}
-                                </TouchableOpacity>
-                              )
-                            })}
-                          <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/interactions`)} activeOpacity={0.7}>
-                            <Text style={styles.addRowBtnText}>+ {t('interactions.add')}</Text>
-                          </TouchableOpacity>
-                        </>
-                      }
-                    </View>
-
-                    {/* Reco */}
-                    {isModuleActive('products') && (
-                      <View style={[styles.suiviSection, isDesktopWeb && styles.tabColumnItemThird]}>
-                        <View style={styles.cardHeader}>
-                          <View style={[styles.iconBox, { backgroundColor: colors.successLight }]}><Leaf size={14} color={colors.success} strokeWidth={2} /></View>
-                          <Text style={styles.cardTitle} numberOfLines={1}>{t('clients.tab_reco_short')}</Text>
-                          <TouchableOpacity style={styles.suiviViewAllBtn} onPress={() => router.push(`/(app)/clients/${id}/recommendations`)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                            <Text style={styles.suiviViewAll} numberOfLines={1}>{t('clients.view_all')}</Text>
-                          </TouchableOpacity>
-                        </View>
-                        {/* Métrique fiable : recommandations actives (status 'advised' ET non
-                            annulées) — recommendations.length mélangerait actives/terminées/annulées.
-                            Toujours affichée, valeur d'abord (y compris "0"), pour rester homogène
-                            avec les autres cartes de ce groupe (jamais masquée derrière un texte à part). */}
-                        <View style={styles.suiviMetricBlock}>
-                          <Text style={styles.suiviMetricValue}>{activeRecommendations.length}</Text>
-                          <Text style={styles.suiviMetricLabel}>{t('clients.metric_pending_label')}</Text>
-                          {activeRecommendations.length === 0 ? (
-                            <Text style={styles.suiviMetricNote}>{t('clients.metric_recos_empty_desc')}</Text>
-                          ) : null}
-                        </View>
-                        {activeRecommendations.length === 0
-                          ? (
-                            <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/recommendations`)} activeOpacity={0.7}>
-                              <Text style={styles.addRowBtnText}>+ {t('recommendations.add')}</Text>
-                            </TouchableOpacity>
-                          )
-                          : <>
-                            {activeRecommendations.slice(0, 3).map(r => (
-                              <TouchableOpacity
-                                key={r.id}
-                                style={styles.listCard}
-                                onPress={() => router.push(`/(app)/clients/${id}/recommendations`)}
-                                activeOpacity={0.8}
-                              >
-                                <View style={styles.listCardLeft}>
-                                  <Text style={styles.listCardTitle}>{r.product_name}</Text>
-                                  {r.reason ? <Text style={styles.listCardSub} numberOfLines={2}>{r.reason}</Text> : null}
-                                </View>
-                                <View style={styles.listCardBadge}>
-                                  <Text style={styles.listCardBadgeText}>
-                                    {t(`recommendations.${r.status}`)}
-                                  </Text>
-                                </View>
-                              </TouchableOpacity>
-                            ))}
-                            <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/recommendations`)} activeOpacity={0.7}>
-                              <Text style={styles.addRowBtnText}>+ {t('recommendations.add')}</Text>
-                            </TouchableOpacity>
-                          </>
-                        }
-                      </View>
-                    )}
-
-                    {/* Commandes */}
-                    <View style={[styles.suiviSection, isDesktopWeb && styles.tabColumnItemThird]}>
-                      <View style={styles.cardHeader}>
-                        <View style={[styles.iconBox, { backgroundColor: colors.tertiaryLight }]}><ShoppingCart size={14} color={colors.tertiary} strokeWidth={2} /></View>
-                        <Text style={styles.cardTitle} numberOfLines={1}>{t('clients.tab_orders')}</Text>
-                        {orders.length > 0 ? (
-                          <View style={styles.sectionCountBadge}><Text style={styles.sectionCountBadgeText}>{orders.length}</Text></View>
-                        ) : null}
-                        <TouchableOpacity style={styles.suiviViewAllBtn} onPress={() => router.push(`/(app)/clients/${id}/orders`)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                          <Text style={styles.suiviViewAll} numberOfLines={1}>{t('clients.view_all')}</Text>
-                        </TouchableOpacity>
-                      </View>
-                      {/* LRP-4.6 §5 — la pastille d'en-tête (orders.length, TOUTES les commandes
-                          visibles, retour inclus — jamais masqué) et le nombre principal ici
-                          affichaient deux totaux différents (ex. "2" vs "1 commande") sans
-                          aucune explication : incompréhensible pour l'utilisateur. Le nombre
-                          principal est désormais le même total (orders.length) ; seul le
-                          montant reste "net" (isOrderNetRevenue), et son libellé le précise
-                          explicitement plutôt que de le laisser ambigu. */}
-                      <View style={styles.suiviMetricBlock}>
-                        <Text style={styles.suiviMetricValue}>{orders.length}</Text>
-                        <Text style={styles.suiviMetricLabel}>{t('clients.metric_orders_unit', { plural: pluralS(orders.length) })}</Text>
-                        {validCustomerOrders.length > 0 ? (
-                          validOrdersMissingAmount > 0 ? (
-                            <Text style={styles.suiviMetricNote}>
-                              {t('clients.metric_orders_amount_partial', { amount: validOrdersTotal.toFixed(0), count: validOrdersMissingAmount })}
-                            </Text>
-                          ) : (
-                            <Text style={styles.suiviMetricNote}>{t('clients.metric_orders_amount', { amount: validOrdersTotal.toFixed(0) })}</Text>
-                          )
-                        ) : (
-                          <Text style={styles.suiviMetricNote}>{t('clients.metric_orders_empty_desc')}</Text>
-                        )}
-                      </View>
-                      {orders.length === 0
-                        ? (
-                          <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/orders`)} activeOpacity={0.7}>
-                            <Text style={styles.addRowBtnText}>+ {t('orders.add')}</Text>
-                          </TouchableOpacity>
-                        )
-                        : <>
-                          {orders
-                            .slice()
-                            .sort((a, b) => new Date(b.order_date).getTime() - new Date(a.order_date).getTime())
-                            .slice(0, 3)
-                            .map(o => (
-                              <TouchableOpacity
-                                key={o.id}
-                                style={styles.listCard}
-                                onPress={() => router.push(`/(app)/clients/${id}/orders`)}
-                                activeOpacity={0.8}
-                              >
-                                {/* LRP-4.8 — le badge programme ("LRP — Nutrition"/"LRP historique") a une
-                                    longueur variable et imprévisible : le garder dans la même ligne que
-                                    la date+le montant (comme avant) réduisait la largeur dispo pour la
-                                    date au point de la faire wrapper caractère par caractère dans cette
-                                    carte à 3 colonnes, étroite. Il passe donc sous le produit, dans la
-                                    colonne gauche (listCardLeft) qui gère déjà l'empilement vertical ;
-                                    seul le montant (toujours court) reste sur la colonne de droite. */}
-                                <View style={styles.listCardLeft}>
-                                  <Text style={styles.listCardDate} numberOfLines={1}>
-                                    {formatDate(o.order_date, locale)}
-                                  </Text>
-                                  <Text style={styles.listCardSub} numberOfLines={1}>{o.product_name}</Text>
-                                  {(() => {
-                                    const badge = getOrderProgramBadge(o, getLrpName())
-                                    if (!badge) return null
-                                    return (
-                                      <View style={[styles.listCardBadge, { alignSelf: 'flex-start', backgroundColor: badge.kind === 'linked' ? colors.secondaryLight : colors.bgDim }]}>
-                                        <Text style={[styles.listCardBadgeText, { color: badge.kind === 'linked' ? colors.secondary : colors.textTertiary }]} numberOfLines={1}>
-                                          {badge.kind === 'linked' ? badge.label : t('orders.legacy_program_badge', { name: badge.label })}
-                                        </Text>
-                                      </View>
-                                    )
-                                  })()}
-                                </View>
-                                {o.amount != null ? (
-                                  <View style={[styles.listCardBadge, { flexShrink: 0 }]}>
-                                    <Text style={styles.listCardBadgeText} numberOfLines={1}>{o.amount.toFixed(0)}€</Text>
-                                  </View>
-                                ) : null}
-                              </TouchableOpacity>
-                            ))}
-                          <TouchableOpacity style={styles.addRowBtn} onPress={() => router.push(`/(app)/clients/${id}/orders`)} activeOpacity={0.7}>
-                            <Text style={styles.addRowBtnText}>+ {t('orders.add')}</Text>
-                          </TouchableOpacity>
-                        </>
-                      }
-                    </View>
-                  </View>
-                </View>
+                {suiviTodoSection}
+                {suiviHistorySection}
+                {suiviActivityRow}
 
                 {/* ── Groupe : Réseau ──────────────────────────────────────── */}
                 {/* referral_count/referrals_count exclus : champs inertes, jamais incrémentés
@@ -3359,6 +3082,31 @@ function makeStyles(colors: ThemeColors) {
   // ── Suivi — 3 groupes (À faire / Activité commerciale / Réseau), chacun avec ses
   // propres cartes de section (RDV, Relances, Reco...) ────────────────────────────
   suiviGroupsWrap: { gap: 22 },
+    heroVipStar:     { fontSize: 16, marginLeft: 6 },
+    heroClientType:  { fontSize: 12, fontFamily: fonts.medium, color: colors.textTertiary, marginTop: 1, marginBottom: 4 },
+    suiviTodoCard:   { backgroundColor: colors.card, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 12 },
+    suiviBucket:     { gap: 6 },
+    suiviBucketTitle: { fontSize: 12, fontFamily: fonts.bold, textTransform: 'uppercase', letterSpacing: 0.4 },
+    suiviEntry:      { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3, backgroundColor: colors.card },
+    suiviEntryIcon:  { width: 22, alignItems: 'center' },
+    suiviEntryEmoji: { fontSize: 15 },
+    suiviEntryTitle: { fontSize: 14, fontFamily: fonts.semibold, color: colors.text },
+    suiviEntrySub:   { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary, marginTop: 2 },
+    suiviNextTag:    { fontSize: 10.5, fontFamily: fonts.bold, color: colors.primary, backgroundColor: colors.primaryLight, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, overflow: 'hidden', textTransform: 'uppercase' },
+    suiviEntryBtn:   { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: colors.primaryAction, maxWidth: 170 },
+    suiviEntryBtnText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.onPrimary },
+    suiviEntryChevron: { fontSize: 18, fontFamily: fonts.semibold, color: colors.textTertiary },
+    suiviAddRow:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    suiviAddBtn:     { flexGrow: 1, flexBasis: 120, alignItems: 'center', paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primaryLight },
+    suiviAddBtnText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.primary },
+    suiviTaskForm:   { gap: 8 },
+    suiviTaskFormRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    suiviTaskInput:  { fontSize: 14, fontFamily: fonts.body, color: colors.text, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
+    suiviHistoryToggle: { alignSelf: 'flex-start' },
+    suiviStatsRow:   { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+    suiviStat:       { flexGrow: 1, flexBasis: 150, backgroundColor: colors.card, borderRadius: 14, borderWidth: 1, borderColor: colors.border, paddingVertical: 12, paddingHorizontal: 14, gap: 2 },
+    suiviStatValue:  { fontSize: 18, fontFamily: fonts.bold, color: colors.text },
+    suiviStatLabel:  { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary },
   suiviGroup:      { gap: 10 },
   suiviGroupTitle: { fontSize: 11, fontFamily: fonts.bold, color: colors.textSecondary, letterSpacing: 1, textTransform: 'uppercase', paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: colors.border },
   suiviSection: { gap: 10, backgroundColor: colors.card, borderRadius: 18, borderWidth: 1, borderColor: colors.cardBorder, padding: 16, ...CARD_SHADOW },

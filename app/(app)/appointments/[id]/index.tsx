@@ -38,6 +38,10 @@ import {
 import type { FollowupConflict, UpcomingAppointmentOption, OutcomeRevisionPlan, OutcomeSnapshot, OutcomePlanWarnings } from '@/features/appointments/appointmentOutcomeService'
 import { AUTOMATION_RULES, renderRuleTitle, renderRuleDescription } from '@/features/automations/automationService'
 import { FOLLOWUP_DATE_PRESETS, followupPresetDate, followupPresetDays } from '@/features/followups/followupDatePresets'
+import { AutomationChannelPicker } from '@/features/automations/AutomationChannelPicker'
+import { AppointmentFollowupsPanel } from '@/features/appointments/AppointmentFollowupsPanel'
+import { AnchoredMenu } from '@/shared/components/ui/AnchoredMenu'
+import { LineIcon } from '@/shared/components/ui/LineIcon'
 import { CatalogProductPicker } from '@/features/catalogs/CatalogProductPicker'
 import type { CatalogPickerResult } from '@/features/catalogs/CatalogProductPicker'
 import { PIPELINE_STAGES, type PipelineStage, type ContactRole, type NextActionType, type Order } from '@/shared/lib/types'
@@ -118,7 +122,7 @@ const INTEREST_KIND_PILLS: OutcomeInterestKind[] = ['product', 'product_range', 
 // RDV-CLOSURE-PRODUCTS/P0 — sous-ensemble de OutcomeInterestKind qui concerne réellement un ou
 // plusieurs produits (mockup §3/§17 du brief) : 'business_opportunity' (opportunité d'affaires,
 // jamais un produit) et 'other' (générique, non qualifiable) en sont explicitement exclus.
-const PRODUCT_RELATED_INTEREST_KINDS: OutcomeInterestKind[] = ['product', 'product_range', 'offer', 'subscription', 'sample']
+const PRODUCT_RELATED_INTEREST_KINDS: OutcomeInterestKind[] = ['product', 'product_range', 'offer', 'subscription', 'member_account', 'sample']
 
 // RDV-CLOSURE-PRODUCTS/P1.1 — clé locale ÉPHÉMÈRE, jamais persistée, jamais un lineId ajouté au
 // type DiscussedProduct. Une propriété à clé Symbol survit intacte à `{...p, patch}` (le spread
@@ -185,6 +189,50 @@ function suggestFollowup(args: {
     return { key: 'suggest_recontact', days: 90, type: 'whatsapp', reason: notInterested?.reason, covered: false }
   }
   return null
+}
+
+const FOLLOWUP_TYPE_ICON: Partial<Record<NextActionType, string>> = { whatsapp: '💬', call: '📞', sms: '✉️', email: '📧', rdv: '📅' }
+const FOLLOWUP_DELAY_CHOICES = [1, 3, 7, 14, 30, 90, 180]
+function delayChipLabel(days: number, t: (key: string, opts?: any) => string): string {
+  if (days === 1) return t('appointments.delay_tomorrow')
+  if (days >= 30 && days % 30 === 0) return t('appointments.delay_months_short', { count: days / 30 })
+  return t('appointments.delay_days_short', { count: days })
+}
+function delayLabel(days: number, t: (key: string, opts?: any) => string): string {
+  if (!Number.isFinite(days)) return ''
+  if (days === 0) return t('appointments.delay_today')
+  if (days === 1) return t('appointments.delay_tomorrow')
+  if (days >= 30 && days % 30 === 0) return t('appointments.delay_months', { count: days / 30 })
+  return t('appointments.delay_in_days', { count: days })
+}
+
+interface AnswerSummaryInput {
+  product: ProductAnswer | null
+  partner: PartnerAnswer | null
+  purchaseType: PurchaseType | null
+  productInterests: string[]
+  productInterestOther: string
+  partnerInterests: string[]
+  partnerInterestOther: string
+}
+function buildAnswerSentence(t: (key: string, opts?: any) => string, name: string, a: AnswerSummaryInput): string | null {
+  if (!a.product && !a.partner) return null
+  const withDetail = (text: string, detail: string[]) => detail.length > 0 ? `${text} (${detail.join(', ').toLowerCase()})` : text
+  const productDetail = a.product === 'bought' && a.purchaseType ? [t(`appointments.purchase_${a.purchaseType}`)]
+    : a.product === 'interested' ? a.productInterests.filter(c => c !== 'other').map(c => t(`outcome_interest_kinds.${c}`))
+      .concat(a.productInterests.includes('other') && a.productInterestOther.trim() ? [a.productInterestOther.trim()] : [])
+    : []
+  const partnerDetail = a.partner === 'recruited' || a.partner === 'interested'
+    ? a.partnerInterests.filter(c => c !== 'other').map(c => t(`appointments.partner_interest_${c}`))
+      .concat(a.partnerInterests.includes('other') && a.partnerInterestOther.trim() ? [a.partnerInterestOther.trim()] : [])
+    : []
+  const parts = [
+    a.product && a.product !== 'none' ? withDetail(t(`appointments.summary_product_${a.product}`), productDetail) : null,
+    a.partner && a.partner !== 'none' ? withDetail(t(`appointments.summary_partner_${a.partner}`), partnerDetail) : null,
+  ].filter(Boolean)
+  return parts.length > 0
+    ? t('appointments.summary_sentence', { name, parts: parts.join(t('appointments.summary_and')) })
+    : t('appointments.summary_nothing')
 }
 
 function primaryFromAnswers(product: ProductAnswer | null, partner: PartnerAnswer | null): AppointmentOutcome | null {
@@ -294,16 +342,55 @@ function NoteCard({ title, value, onChange, colors, styles, internal }: {
   )
 }
 
-function TaskRow({ task, colors, styles, onToggle, onRemove, locale, saving }: {
+function TaskRow({ task, colors, styles, onToggle, onRemove, onEdit, locale, saving }: {
   task: AppointmentTask
   colors: ThemeColors
   styles: ReturnType<typeof makeStyles>
   onToggle: () => void
   onRemove: () => void
+  onEdit: (patch: { title: string; due_at: string | null }) => Promise<boolean>
   locale: string
   saving?: boolean
 }) {
   const { t } = useTranslation()
+  const [editing, setEditing] = useState(false)
+  const [titleDraft, setTitleDraft] = useState(task.title)
+  const [dateDraft, setDateDraft] = useState(task.due_at ? task.due_at.slice(0, 10) : '')
+  const [savingEdit, setSavingEdit] = useState(false)
+
+  async function saveEdit() {
+    const title = titleDraft.trim()
+    if (!title) return
+    setSavingEdit(true)
+    const dueAt = /^\d{4}-\d{2}-\d{2}$/.test(dateDraft) ? new Date(`${dateDraft}T09:00:00`).toISOString() : null
+    const ok = await onEdit({ title, due_at: dueAt })
+    setSavingEdit(false)
+    if (ok) setEditing(false)
+  }
+
+  if (editing) {
+    return (
+      <View style={styles.taskEditBox}>
+        <TextInput
+          style={styles.detailInput}
+          value={titleDraft}
+          onChangeText={setTitleDraft}
+          placeholder={t('appointments.add_task_placeholder')}
+          placeholderTextColor={colors.textTertiary}
+          autoFocus
+        />
+        <DateInput value={dateDraft} onChangeValue={setDateDraft} />
+        <View style={styles.taskEditActions}>
+          <TouchableOpacity onPress={() => { setEditing(false); setTitleDraft(task.title); setDateDraft(task.due_at ? task.due_at.slice(0, 10) : '') }} disabled={savingEdit} activeOpacity={0.7}>
+            <Text style={styles.noFollowupHint}>{t('common.cancel')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.closureFreeAddBtn, !titleDraft.trim() && { opacity: 0.5 }]} onPress={saveEdit} disabled={savingEdit || !titleDraft.trim()} activeOpacity={0.8}>
+            <Text style={styles.saleAddBtnText}>{t('common.save')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    )
+  }
   const isDone = task.status === 'done'
   const isOverdue = !isDone && !!task.due_at && new Date(task.due_at) < new Date()
   const dueStr = task.due_at
@@ -340,6 +427,11 @@ function TaskRow({ task, colors, styles, onToggle, onRemove, locale, saving }: {
             la donnée/colonne/enum et les clés task_types.* restent inchangées, réutilisables si
             une vraie distinction de type est introduite un jour. */}
         {!isDone && (
+          <TouchableOpacity onPress={() => setEditing(true)} style={styles.taskRemove} accessibilityLabel={t('appointments.task_edit')}>
+            <Text style={{ fontSize: 13 }}>✏️</Text>
+          </TouchableOpacity>
+        )}
+        {!isDone && (
           <TouchableOpacity onPress={onRemove} style={styles.taskRemove}>
             <Text style={{ color: colors.textTertiary, fontSize: 18 }}>×</Text>
           </TouchableOpacity>
@@ -355,7 +447,7 @@ export default function AppointmentDetailScreen() {
   const { t, i18n } = useTranslation()
   const { id, returnTo, debrief, originAppointmentId } = useLocalSearchParams<{ id: string; returnTo?: string; debrief?: string; originAppointmentId?: string }>()
   const { colors } = useTheme()
-  const { getRoleLabel, getPipelineStageLabel, isModuleActive, getAutomationDelay, getLrpName, profile: businessProfile } = useAppConfig()
+  const { getRoleLabel, getPipelineStageLabel, isModuleActive, getAutomationDelay, getAutomationChannel, getAutomationMessage, getLrpName, profile: businessProfile } = useAppConfig()
   const styles = useMemo(() => makeStyles(colors), [colors])
 
   const stackBack = useStackBack('/(app)/appointments')
@@ -418,7 +510,7 @@ export default function AppointmentDetailScreen() {
 
   const {
     appointment, loading, reload,
-    saveNotes, saveBusinessContext, addTask, setTaskDone, refreshTasks, removeTask, update, complete, retryPostCompletion, cancel,
+    saveNotes, saveBusinessContext, addTask, setTaskDone, refreshTasks, editTask, removeTask, update, complete, retryPostCompletion, cancel,
   } = useAppointmentDetail(id ?? null)
 
   // RDV-HISTORY-NAV-1 §21/§22 — résolution de l'origine (titre/date/statut pour le bloc "RDV
@@ -647,6 +739,28 @@ export default function AppointmentDetailScreen() {
   // Le RDV précis créé ici est repris automatiquement dans le récap.
   // Prochain RDV planifié depuis la clôture (formulaire ouvert / créé).
   const [planningNextRdv,    setPlanningNextRdv]    = useState(false)
+  // Relance libre : résumé sur une ligne, détails ouverts sur demande.
+  const [personalEditorOpen, setPersonalEditorOpen] = useState(false)
+  // « Intéressé par un produit » : produits ajoutés depuis la clôture, marqués envisagés.
+  const discussedPickerConsideredRef = useRef(false)
+  const [closureFreeProduct, setClosureFreeProduct] = useState('')
+  // Message de la règle « RDV complété » repris par la relance après ce RDV (sinon aucun).
+  const [personalFollowupMessage, setPersonalFollowupMessage] = useState<string | null>(null)
+  // Tâche « répondre au client » : basée sur les freins et/ou les besoins notés sur le RDV.
+  const [taskSources,        setTaskSources]        = useState<('objections' | 'needs')[]>([])
+  const [replyChannel,       setReplyChannel]       = useState<NextActionType>('whatsapp')
+  // RDV terminé : relances encore à faire (bandeau) et menu « ⋯ » de l'en-tête.
+  const [closedOpenFollowups, setClosedOpenFollowups] = useState(0)
+  const [headerMenuAnchor,   setHeaderMenuAnchor]   = useState<{ x: number; y: number } | null>(null)
+  // Tâches internes prévues dans la clôture (créées à la confirmation, avec leur échéance).
+  const [draftTasks,         setDraftTasks]         = useState<{ key: string; title: string; days: number }[]>([])
+  const [taskFormOpen,       setTaskFormOpen]       = useState(false)
+  const [taskFormTitle,      setTaskFormTitle]      = useState('')
+  const [taskFormDays,       setTaskFormDays]       = useState('2')
+  // Canal choisi pour chaque relance de commande de cette clôture (sinon celui des réglages).
+  const [autoRuleChannels,   setAutoRuleChannels]   = useState<Record<string, NextActionType>>({})
+  // Suites décochées par « Aucune suite nécessaire », rétablies si on la décoche.
+  const noFollowupSnapshotRef = useRef<{ plan: Record<PostCompletionPlanKey, { create: boolean; delayDays: number }>; personalPlanned: boolean } | null>(null)
   // Réponses aux deux questions du résultat ; pendingAnswers = en attente de confirmation
   // quand le changement efface des détails déjà saisis.
   const [productAnswer,      setProductAnswer]      = useState<ProductAnswer | null>(null)
@@ -665,7 +779,13 @@ export default function AppointmentDetailScreen() {
   // Étape 1 de la clôture : contexte affiché en résumé, modifiable sur demande.
   const [editingRecap,       setEditingRecap]       = useState(false)
   useEffect(() => {
-    if (showDebrief) { setEditingRecap(false); setPlanningNextRdv(false) }
+    if (showDebrief) {
+      setEditingRecap(false); setPlanningNextRdv(false); setPersonalEditorOpen(false); noFollowupSnapshotRef.current = null
+      setAutoRuleChannels({})
+      setReplyChannel('whatsapp')
+      setDraftTasks([]); setTaskFormOpen(false); setTaskFormTitle(''); setTaskFormDays('2')
+      setTaskSources([...(objections.trim() ? ['objections' as const] : []), ...(needsIdentified.trim() ? ['needs' as const] : [])])
+    }
   }, [showDebrief])
   const [relanceCreated,     setRelanceCreated]     = useState(false)
   const [proposeNextDate,    setProposeNextDate]    = useState('')
@@ -974,7 +1094,7 @@ export default function AppointmentDetailScreen() {
     const recruitHidden = partnerAnswer === 'recruited' || partnerAnswer === 'not_interested'
     const buyRow = !showRevision && !buyHidden && intents.includes('buy_product')
     const recruitRow = !showRevision && !recruitHidden && intents.includes('become_distributor')
-    const intentRows = buyRow || recruitRow || (!showRevision && !!objections.trim())
+    const intentRows = buyRow || recruitRow || (!showRevision && !!(objections.trim() || needsIdentified.trim()))
     const suggestion = suggestFollowup({ product: productAnswer, partner: partnerAnswer, productInterests, partnerInterests, details: outcomeDetailsDraft, buyRow, recruitRow })
     const firstName = clientInfo?.first_name || clientInfo?.full_name?.split(' ')[0] || ''
     if (suggestion?.none) {
@@ -990,6 +1110,7 @@ export default function AppointmentDetailScreen() {
       setPersonalFollowupDelayDays(String(suggestion.days))
       setPersonalFollowupDate(dueDateStr(suggestion.days))
       setPersonalFollowupPlanned(!selectedUpcomingId && !suggestion.covered)
+      setPersonalFollowupMessage(null)
       return
     }
     const apptRule = AUTOMATION_RULES.find(r => r.id === 'appt_j7')
@@ -999,8 +1120,9 @@ export default function AppointmentDetailScreen() {
     setPersonalFollowupDelayDays(String(delayDays))
     setPersonalFollowupDate(dueDateStr(delayDays))
     setPersonalFollowupPlanned(!selectedUpcomingId && !autoRulesOn && !intentRows)
+    setPersonalFollowupMessage(apptRule ? getAutomationMessage(apptRule.id, apptRule.message) : null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedUpcomingId, showDebrief, showRevision, outcomeDraft, saleProducts.length, isFirstOrderFlag, !!objections.trim(), productAnswer, partnerAnswer, productInterests, partnerInterests,
+  }, [selectedUpcomingId, showDebrief, showRevision, outcomeDraft, saleProducts.length, isFirstOrderFlag, !!objections.trim(), !!needsIdentified.trim(), productAnswer, partnerAnswer, productInterests, partnerInterests,
       outcomeDetailsDraft?.kind === 'not_interested' ? `${outcomeDetailsDraft.canBeRecontacted}:${outcomeDetailsDraft.reason ?? ''}` : ''])
 
   useEffect(() => {
@@ -1206,8 +1328,11 @@ export default function AppointmentDetailScreen() {
     if (biz?.commercial_intent?.includes('become_distributor')) {
       plan.push({ key: 'become_distributor', ...followupPlan.become_distributor, ...(followupKeyHidden('become_distributor') ? { create: false } : {}) })
     }
-    if (objections.trim()) {
-      plan.push({ key: 'objection_task', ...followupPlan.objection_task })
+    if (objections.trim() || needsIdentified.trim()) {
+      const sources = taskSources.filter(src => (src === 'objections' ? objections : needsIdentified).trim())
+      // Devenue une relance (replyFollowup du plan d'actions) : plus jamais une tâche.
+      void sources
+      plan.push({ key: 'objection_task', ...followupPlan.objection_task, create: false })
     }
     return plan
   }
@@ -1275,6 +1400,7 @@ export default function AppointmentDetailScreen() {
     // par l'utilisateur après le préremplissage : vérifié ici (confirmation), plus jamais au
     // niveau du simple togglePersonalFollowupPlanned (§17).
     if (personalFollowupPlanned && (!personalFollowupDate || !personalFollowupTitle.trim())) {
+      setPersonalEditorOpen(true)
       setInlineError(t('appointments.error_followup_incomplete')); return
     }
     if (personalFollowupPlanned && followupConflict && !confirmConflict) {
@@ -1336,6 +1462,7 @@ export default function AppointmentDetailScreen() {
         getOrdersForAppointment(id).then(setAppointmentOrders).catch(() => {})
       }
 
+      if (draftTasks.length > 0 && !(await createDraftTasks())) setInlineError(t('appointments.error_add_task'))
       setShowDebrief(false) // fermeture uniquement si la complétion principale réussit
     } catch (err) {
       if (err instanceof AppointmentCompletionError) {
@@ -1570,9 +1697,13 @@ export default function AppointmentDetailScreen() {
   // Les produits libres ne sont jamais dédupliqués par le texte (aucune heuristique fiable).
   function handleAddDiscussedCatalogProduct(result: CatalogPickerResult) {
     setShowDiscussedPicker(false)
+    const considered = discussedPickerConsideredRef.current
+    discussedPickerConsideredRef.current = false
     const existingIndex = discussedProducts.findIndex(p => p.productId === result.productId)
     if (existingIndex >= 0) {
-      commitDiscussedProducts(discussedProducts.map((p, i) => i === existingIndex ? { ...p, quantity: p.quantity + 1 } : p))
+      // Depuis la clôture : un produit déjà discuté devient simplement « envisagé ».
+      commitDiscussedProducts(discussedProducts.map((p, i) => i !== existingIndex ? p
+        : considered ? { ...p, considered: true } : { ...p, quantity: p.quantity + 1 }))
       return
     }
     commitDiscussedProducts([...discussedProducts, tagWithDiscussedLocalId({
@@ -1581,8 +1712,15 @@ export default function AppointmentDetailScreen() {
       label: result.productName,
       quantity: 1,
       unitPriceEur: result.retailPriceEur ?? undefined,
-      considered: false,
+      considered,
     })])
+  }
+
+  function addClosureFreeProduct() {
+    const label = closureFreeProduct.trim()
+    if (!label) return
+    commitDiscussedProducts([...discussedProducts, tagWithDiscussedLocalId({ label, quantity: 1, considered: true })])
+    setClosureFreeProduct('')
   }
 
   // Produit libre : ajouté immédiatement en local (visible pour être complété), mais jamais
@@ -1699,7 +1837,7 @@ export default function AppointmentDetailScreen() {
   function buildActionPlanFromDrafts(): AppointmentOutcomeActionPlan {
     return {
       saleOrder: outcomeDraft === 'sale_completed' && saleProducts.length > 0
-        ? { products: saleProducts, isLrp: isLrpSaleDraft, lrpProgram: !showRevision ? lrpProgramValueDraft : null, skippedAutomationRuleIds: [...skippedAutoRules] }
+        ? { products: saleProducts, isLrp: isLrpSaleDraft, lrpProgram: !showRevision ? lrpProgramValueDraft : null, skippedAutomationRuleIds: [...skippedAutoRules], automationChannels: autoRuleChannels }
         : null,
       // RDV-CLOSURE-PRODUCTS/P2.1 — 1 recommandation = 1 produit (audit P2, product_id/
       // catalog_id sont singuliers sur recommendations) : au plus UN produit envisagé peut être
@@ -1731,9 +1869,52 @@ export default function AppointmentDetailScreen() {
         title: personalFollowupTitle.trim(),
         dueDate: personalFollowupDate,
         comment: personalFollowupComment.trim() || null,
+        messageBody: personalFollowupMessage,
       } : null,
+      replyFollowup: buildReplyFollowup(),
       linkExistingAppointmentId: selectedUpcomingId,
     }
+  }
+
+  // Relance « répondre au client » : freins et/ou besoins choisis, texte repris en commentaire.
+  function buildReplyFollowup() {
+    if (showRevision || !followupPlan.objection_task.create) return null
+    const sources = taskSources.filter(src => (src === 'objections' ? objections : needsIdentified).trim())
+    if (sources.length === 0) return null
+    const days = Math.max(0, followupPlan.objection_task.delayDays)
+    return {
+      actionType: replyChannel,
+      title: t(sources.length === 2 ? 'appointments.task_title_both' : sources[0] === 'needs' ? 'appointments.task_title_needs' : 'appointments.task_title_objections'),
+      dueDate: dueDateStr(days),
+      comment: sources.map(src => `${t(src === 'objections' ? 'appointments.field_objections' : 'appointments.task_source_needs')} : ${(src === 'objections' ? objections : needsIdentified).trim()}`).join('\n'),
+    }
+  }
+
+  function addDraftTask() {
+    const title = taskFormTitle.trim()
+    if (!title) return
+    const days = Math.max(0, parseInt(taskFormDays, 10) || 0)
+    setDraftTasks(prev => [...prev, { key: `${Date.now()}-${prev.length}`, title, days }])
+    setTaskFormTitle('')
+    setTaskFormDays('2')
+    setTaskFormOpen(false)
+    setNoFollowupRequired(false)
+  }
+
+  // Tâches prévues créées après la clôture ; un intitulé déjà présent en tâche ouverte n'est
+  // jamais recréé (nouvelle tentative après un échec partiel).
+  async function createDraftTasks(): Promise<boolean> {
+    let allOk = true
+    for (const draft of draftTasks) {
+      const exists = (appointment?.tasks ?? []).some(tk => tk.status !== 'done' && tk.status !== 'cancelled' && tk.title.trim() === draft.title)
+      if (exists) continue
+      const due = new Date()
+      due.setDate(due.getDate() + draft.days)
+      due.setHours(9, 0, 0, 0)
+      const ok = await addTask({ title: draft.title, task_type: 'other', client_id: appointment?.client_id ?? undefined, due_at: due.toISOString() })
+      if (!ok) allOk = false
+    }
+    return allOk
   }
 
   function hasPlannedOrKeptAction(cancelFollowupIds: Set<string>, cancelTaskIds: Set<string>): boolean {
@@ -2107,9 +2288,10 @@ export default function AppointmentDetailScreen() {
     setPartnerInterests(prev => prev.includes(choice) ? prev.filter(c => c !== choice) : [...prev, choice])
   }
   function choosePurchaseType(value: PurchaseType) {
-    setPurchaseType(value)
-    if (value === 'subscription' && !isLrpSaleDraft) handleToggleSaleIsLrp(true)
-    if (value !== 'subscription' && isLrpSaleDraft) handleToggleSaleIsLrp(false)
+    const next = purchaseType === value ? null : value
+    setPurchaseType(next)
+    if (next === 'subscription' && !isLrpSaleDraft) handleToggleSaleIsLrp(true)
+    if (next !== 'subscription' && isLrpSaleDraft) handleToggleSaleIsLrp(false)
   }
 
   function applyAnswers(next: { product: ProductAnswer | null; partner: PartnerAnswer | null }) {
@@ -2126,11 +2308,11 @@ export default function AppointmentDetailScreen() {
   function handleAnswer(axis: 'product', value: ProductAnswer): void
   function handleAnswer(axis: 'partner', value: PartnerAnswer): void
   function handleAnswer(axis: 'product' | 'partner', value: ProductAnswer | PartnerAnswer) {
-    if (axis === 'product' ? productAnswer === value : partnerAnswer === value) return
+    const deselect = axis === 'product' ? productAnswer === value : partnerAnswer === value
     setInlineError(null)
     const next = {
-      product: axis === 'product' ? value as ProductAnswer : productAnswer,
-      partner: axis === 'partner' ? value as PartnerAnswer : partnerAnswer,
+      product: axis === 'product' ? (deselect ? null : value as ProductAnswer) : productAnswer,
+      partner: axis === 'partner' ? (deselect ? null : value as PartnerAnswer) : partnerAnswer,
     }
     const primary = primaryFromAnswers(next.product, next.partner)
     const losesDetails = primary !== outcomeDraft && (hasMeaningfulDetails(outcomeDetailsDraft) || saleProducts.length > 0)
@@ -2273,13 +2455,13 @@ export default function AppointmentDetailScreen() {
   const relevantFollowupKeys: PostCompletionPlanKey[] = []
   if (biz?.commercial_intent?.includes('buy_product') && !followupKeyHidden('buy_product')) relevantFollowupKeys.push('buy_product')
   if (biz?.commercial_intent?.includes('become_distributor') && !followupKeyHidden('become_distributor')) relevantFollowupKeys.push('become_distributor')
-  if (objections.trim())                                      relevantFollowupKeys.push('objection_task')
+  if (objections.trim() || needsIdentified.trim())            relevantFollowupKeys.push('objection_task')
   // Lot 1.1 — une action de suivi existe si une relance/prochain RDV a déjà été créé
   // (nextStepSection, action indépendante) ou si au moins une case *réellement affichée* du
   // plan de relances du débrief est cochée. Sert à la fois à la validation de clôture et à
   // l'exclusivité mutuelle avec « Aucune suite nécessaire ».
   const hasAnyNextStep = relanceCreated || nextRdvCreated || relevantFollowupKeys.some(k => followupPlan[k].create)
-    || personalFollowupPlanned || !!selectedUpcomingId
+    || personalFollowupPlanned || !!selectedUpcomingId || draftTasks.length > 0
     || recommendationPlanned || (outcomeDraft === 'sale_completed' && saleProducts.length > 0)
   const startDate   = new Date(appointment.start_at)
   const endDate     = new Date(appointment.end_at)
@@ -2307,9 +2489,14 @@ export default function AppointmentDetailScreen() {
   const heroSection = (
     <View style={styles.heroCard}>
       <View style={styles.heroRow}>
-        <View style={[styles.heroAccent, { backgroundColor: accentColor }]} />
+        <View style={[styles.heroAccent, { backgroundColor: appointment.status === 'completed' ? colors.success : accentColor }]} />
         <View style={styles.heroBody}>
-          <Text style={styles.heroTitle}>{appointment.title}</Text>
+          <View style={styles.heroTitleRow}>
+            <Text style={[styles.heroTitle, { flexShrink: 1 }]}>{appointment.title}</Text>
+            {appointment.status === 'completed' ? (
+              <View style={styles.doneBadge}><Text style={styles.doneBadgeText}>✓ {t('appointments.done_badge')}</Text></View>
+            ) : null}
+          </View>
           <Text style={styles.heroSub}>
             {dateStr} · {startTime} → {endTime} · {appointment.duration_minutes} min
           </Text>
@@ -2451,7 +2638,75 @@ export default function AppointmentDetailScreen() {
     </View>
   )
 
-  const statusSection = (
+  const isClosed = appointment.status === 'completed'
+  const closedSentence = (() => {
+    if (!isClosed || !biz?.outcome) return null
+    if (biz.outcome === 'other') return biz.outcome_other_label ?? null
+    const answers = answersFromOutcomes(biz.outcome, biz.other_outcomes ?? [])
+    return buildAnswerSentence(t, clientInfo?.first_name || clientInfo?.full_name?.split(' ')[0] || '', {
+      product: answers.product, partner: answers.partner,
+      purchaseType: biz.product_purchase_type ?? null,
+      productInterests: biz.product_interests ?? [], productInterestOther: biz.product_interest_other ?? '',
+      partnerInterests: biz.partner_interests ?? [], partnerInterestOther: biz.partner_interest_other ?? '',
+    })
+  })()
+  const closedOrders = appointmentOrders.filter(o => !o.cancelled_at)
+  const closedOpenTasks = appointment.tasks.filter(tk => tk.status !== 'done' && tk.status !== 'cancelled')
+  const closedBanner = isClosed ? (
+    <View style={styles.closedBanner}>
+      <Text style={styles.closedBannerTitle}>✅ {t('appointments.closed_banner_title', { date: formatDate(appointment.end_at, locale, { day: '2-digit', month: '2-digit', year: 'numeric' }) })}</Text>
+      {closedSentence ? <Text style={styles.closedBannerSentence}>📝 {closedSentence}</Text> : null}
+      <View style={styles.closedChips}>
+        {closedOrders.length > 0 ? (
+          <Text style={styles.closedChip}>🛍️ {t('appointments.closed_chip_orders', { count: closedOrders.length })}</Text>
+        ) : null}
+        <Text style={styles.closedChip}>🔔 {t('appointments.closed_chip_followups', { count: closedOpenFollowups })}</Text>
+        {clientFacingNextAppointment ? (
+          <Text style={styles.closedChip}>📅 {t('appointments.closed_chip_next', { date: formatDate(clientFacingNextAppointment.startAt, locale, { day: '2-digit', month: '2-digit' }) })}</Text>
+        ) : null}
+        {closedOpenTasks.length > 0 ? (
+          <Text style={styles.closedChip}>📝 {t('appointments.closed_chip_tasks', { count: closedOpenTasks.length })}</Text>
+        ) : null}
+      </View>
+      {biz?.outcome && biz.outcome !== 'follow_up_required' ? (
+        <TouchableOpacity style={styles.closedReviseBtn} onPress={handleOpenRevision} activeOpacity={0.8}>
+          <Text style={styles.closedReviseBtnText}>✏️ {t('appointments.revision_open_action')}</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  ) : null
+
+  const closedSuitesSection = isClosed && appointment.client_id ? (
+    <View style={styles.card}>
+      {sectionHeader('🧭', t('appointments.closed_suites_title'))}
+      <AppointmentFollowupsPanel
+        appointmentId={id}
+        clientId={appointment.client_id}
+        client={clientInfo}
+        userId={appointment.user_id}
+        advisorName={practitionerName}
+        onCountChange={setClosedOpenFollowups}
+      />
+      <View style={styles.closedNextBlock}>
+        <Text style={styles.closedGroupTitle}>📅 {t('appointments.closed_next_title')}</Text>
+        {clientFacingNextAppointment ? (
+          <Text style={styles.closedNextText}>
+            {clientFacingNextAppointment.purpose} · {formatDate(clientFacingNextAppointment.startAt, locale, { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+          </Text>
+        ) : (
+          <TouchableOpacity
+            style={styles.addFollowupLink}
+            onPress={() => router.push(`/(app)/appointments/new?clientId=${appointment.client_id}&returnTo=${encodeURIComponent(`/(app)/appointments/${id}`)}` as any)}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.addFollowupLinkText}>📅 {t('appointments.next_rdv_plan')}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  ) : null
+
+  const statusSection = isClosed ? closedSuitesSection : (
     <View style={styles.card}>
       {sectionHeader('📍', t('appointments.status_label'))}
       <View style={styles.statusPills}>
@@ -2801,95 +3056,38 @@ export default function AppointmentDetailScreen() {
                       {on && <Check size={12} color="#fff" strokeWidth={3} />}
                     </View>
                     <Text style={[styles.debriefRecapLabel, { flex: 1 }, !on && styles.autoRuleOff]} numberOfLines={2}>{renderRuleTitle(rule, firstName, delay)}</Text>
+                    {on ? (
+                      <AutomationChannelPicker
+                        compact
+                        value={autoRuleChannels[rule.id] ?? getAutomationChannel(rule.id, rule.actionType)}
+                        onChange={channel => setAutoRuleChannels(prev => ({ ...prev, [rule.id]: channel }))}
+                      />
+                    ) : null}
                   </TouchableOpacity>
       )
   })
   const personalFollowupRow = outcomeDraft && appointment.client_id ? (
     personalFollowupPlanned ? (
       <View style={styles.personalFollowupBox}>
-        <View style={styles.noFollowupRow}>
+        <View style={styles.personalHeaderRow}>
           <TouchableOpacity style={styles.taskCheck} onPress={togglePersonalFollowupPlanned}>
             <View style={[styles.taskCheckBox, { backgroundColor: colors.success, borderColor: colors.success }]}>
               <Check size={12} color="#fff" strokeWidth={3} />
             </View>
           </TouchableOpacity>
-          <Text style={styles.followupPlanLabel}>{t('appointments.outcome_followup_after_appt_toggle')}</Text>
-        </View>
-        <View style={[styles.statusPills, !personalFollowupPlanned && { opacity: 0.4 }]}>
-          {(['call', 'whatsapp', 'sms', 'email', 'rdv'] as NextActionType[]).map(type => (
-            <TouchableOpacity
-              key={type}
-              disabled={!personalFollowupPlanned}
-              onPress={() => { markPersonalFollowupTouched(); setPersonalFollowupType(type) }}
-              style={[styles.statusPill, personalFollowupType === type && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.statusPillText, { color: personalFollowupType === type ? colors.primary : colors.textSecondary }]}>{t(`next_action_types.${type}` as any)}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <View style={[styles.statusPills, !personalFollowupPlanned && { opacity: 0.4 }]}>
-          {FOLLOWUP_DATE_PRESETS.map(preset => (
-            <TouchableOpacity
-              key={preset}
-              disabled={!personalFollowupPlanned}
-              onPress={() => {
-                markPersonalFollowupTouched()
-                setPersonalFollowupDelayDays(String(followupPresetDays(preset)))
-                setPersonalFollowupDate(followupPresetDate(preset))
-                setFollowupConflict(null)
-              }}
-              style={[styles.statusPill, personalFollowupDate === followupPresetDate(preset) && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
-              activeOpacity={0.75}
-            >
-              <Text style={[styles.statusPillText, { color: personalFollowupDate === followupPresetDate(preset) ? colors.primary : colors.textSecondary }]}>{t(`followups.preset_${preset}` as any)}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <View style={styles.statusPills}>
-          {[30, 90, 180].map(days => {
-            const active = personalFollowupDelayDays === String(days)
-            return (
-              <TouchableOpacity
-                key={days}
-                onPress={() => { markPersonalFollowupTouched(); setPersonalFollowupDelayDays(String(days)); setPersonalFollowupDate(dueDateStr(days)); setFollowupConflict(null) }}
-                style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
-                activeOpacity={0.75}
-              >
-                <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }]}>{t('appointments.delay_months', { count: days / 30 })}</Text>
-              </TouchableOpacity>
-            )
-          })}
-        </View>
-        {/* Personnalisation du délai en nombre de jours (§ demande utilisateur) — même pattern
-            que le "J+" des relances liées à l'intention commerciale plus bas, synchronisé avec
-            la date effectivement enregistrée (personalFollowupDate). */}
-        <View style={[styles.followupPlanDelay, !personalFollowupPlanned && { opacity: 0.4 }]}>
-          <Text style={styles.followupPlanDelayLabel}>{t('appointments.debrief_followup_days_label')}</Text>
-          <TextInput
-            style={styles.followupPlanDelayInput}
-            value={personalFollowupDelayDays}
-            editable={personalFollowupPlanned}
-            onChangeText={(v) => {
-              markPersonalFollowupTouched()
-              setPersonalFollowupDelayDays(v)
-              const n = parseInt(v, 10)
-              if (Number.isFinite(n) && n >= 0) { setPersonalFollowupDate(dueDateStr(n)); setFollowupConflict(null) }
-            }}
-            onBlur={handleCheckFollowupConflict}
-            keyboardType="number-pad"
-          />
-        </View>
-        {/* Correctif affichage — date au format JJ/MM/AAAA (composant DateInput déjà utilisé
-            ailleurs dans l'app, ex. commandes/fiche contact) au lieu du texte ISO brut ;
-            conflict-check désormais réactif (voir useEffect dédié) plutôt que sur onBlur,
-            DateInput ne l'exposant pas. pointerEvents/opacity reproduisent la désactivation
-            visuelle des champs voisins tant que la relance n'est pas activée. */}
-        <View style={!personalFollowupPlanned ? { opacity: 0.4 } : undefined} pointerEvents={personalFollowupPlanned ? 'auto' : 'none'}>
-          <DateInput
-            value={personalFollowupDate}
-            onChangeValue={(iso) => { markPersonalFollowupTouched(); setPersonalFollowupDate(iso); setFollowupConflict(null) }}
-          />
+          <TouchableOpacity style={{ flex: 1 }} onPress={() => setPersonalEditorOpen(v => !v)} activeOpacity={0.7}>
+            <Text style={styles.followupPlanLabel} numberOfLines={1}>
+              {personalFollowupTitle.trim() || t('appointments.outcome_followup_after_appt_toggle')}
+            </Text>
+            <Text style={styles.personalMeta} numberOfLines={1}>
+              {FOLLOWUP_TYPE_ICON[personalFollowupType] ?? '🔔'} {t(`next_action_types.${personalFollowupType}` as any)}
+              {' · '}{delayLabel(parseInt(personalFollowupDelayDays, 10), t)}
+              {personalFollowupDate ? ` · ${formatDate(`${personalFollowupDate}T12:00:00`, locale, { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setPersonalEditorOpen(v => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} activeOpacity={0.7}>
+            <Text style={styles.recapEditLink}>{personalEditorOpen ? `✓ ${t('appointments.recap_edit_done')}` : `✏️ ${t('appointments.recap_edit')}`}</Text>
+          </TouchableOpacity>
         </View>
         {personalFollowupPlanned && followupConflict ? (
           <TouchableOpacity style={styles.conflictBox} onPress={() => setConfirmConflict(v => !v)} activeOpacity={0.8}>
@@ -2899,22 +3097,80 @@ export default function AppointmentDetailScreen() {
             <Text style={styles.conflictText}>⚠️ {t('appointments.outcome_followup_conflict_warning')}</Text>
           </TouchableOpacity>
         ) : null}
-        <TextInput
-          style={[styles.detailInput, !personalFollowupPlanned && { opacity: 0.4 }]}
-          value={personalFollowupTitle}
-          editable={personalFollowupPlanned}
-          onChangeText={(v) => { markPersonalFollowupTouched(); setPersonalFollowupTitle(v) }}
-          placeholder={t('appointments.outcome_personal_followup_title_placeholder')}
-          placeholderTextColor={colors.textTertiary}
-        />
-        <TextInput
-          style={[styles.detailInput, !personalFollowupPlanned && { opacity: 0.4 }]}
-          value={personalFollowupComment}
-          editable={personalFollowupPlanned}
-          onChangeText={setPersonalFollowupComment}
-          placeholder={t('appointments.outcome_personal_followup_comment_placeholder')}
-          placeholderTextColor={colors.textTertiary}
-        />
+        {personalEditorOpen ? (
+          <View style={styles.personalEditor}>
+            <Text style={styles.precisionLabel}>{t('appointments.personal_channel')}</Text>
+            <View style={styles.statusPills}>
+              {(['whatsapp', 'call', 'sms', 'email', 'rdv'] as NextActionType[]).map(type => {
+                const active = personalFollowupType === type
+                return (
+                  <TouchableOpacity
+                    key={type}
+                    onPress={() => { markPersonalFollowupTouched(); setPersonalFollowupType(type) }}
+                    style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
+                    activeOpacity={0.75}
+                  >
+                    <View style={styles.channelChipInner}>
+                      {type === 'whatsapp' ? <LineIcon name="whatsapp" size={13} color={colors.text} /> : <Text style={styles.statusPillText}>{FOLLOWUP_TYPE_ICON[type]}</Text>}
+                      <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }]}>{t(`next_action_types.${type}` as any)}</Text>
+                    </View>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+            <Text style={styles.precisionLabel}>{t('appointments.personal_when')}</Text>
+            <View style={styles.statusPills}>
+              {FOLLOWUP_DELAY_CHOICES.map(days => {
+                const active = personalFollowupDelayDays === String(days)
+                return (
+                  <TouchableOpacity
+                    key={days}
+                    onPress={() => { markPersonalFollowupTouched(); setPersonalFollowupDelayDays(String(days)); setPersonalFollowupDate(dueDateStr(days)); setFollowupConflict(null) }}
+                    style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }]}>{delayChipLabel(days, t)}</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+            <View style={styles.personalDateRow}>
+              <Text style={styles.followupPlanDelayLabel}>{t('appointments.debrief_followup_days_label')}</Text>
+              <TextInput
+                style={styles.followupPlanDelayInput}
+                value={personalFollowupDelayDays}
+                onChangeText={(v) => {
+                  markPersonalFollowupTouched()
+                  setPersonalFollowupDelayDays(v)
+                  const n = parseInt(v, 10)
+                  if (Number.isFinite(n) && n >= 0) { setPersonalFollowupDate(dueDateStr(n)); setFollowupConflict(null) }
+                }}
+                onBlur={handleCheckFollowupConflict}
+                keyboardType="number-pad"
+              />
+              <View style={{ flex: 1 }}>
+                <DateInput
+                  value={personalFollowupDate}
+                  onChangeValue={(iso) => { markPersonalFollowupTouched(); setPersonalFollowupDate(iso); setFollowupConflict(null) }}
+                />
+              </View>
+            </View>
+            <TextInput
+              style={styles.detailInput}
+              value={personalFollowupTitle}
+              onChangeText={(v) => { markPersonalFollowupTouched(); setPersonalFollowupTitle(v) }}
+              placeholder={t('appointments.outcome_personal_followup_title_placeholder')}
+              placeholderTextColor={colors.textTertiary}
+            />
+            <TextInput
+              style={styles.detailInput}
+              value={personalFollowupComment}
+              onChangeText={setPersonalFollowupComment}
+              placeholder={t('appointments.outcome_personal_followup_comment_placeholder')}
+              placeholderTextColor={colors.textTertiary}
+            />
+          </View>
+        ) : null}
       </View>
     ) : (
       <TouchableOpacity
@@ -3071,6 +3327,447 @@ export default function AppointmentDetailScreen() {
     </View>
   ) : null
 
+  // Détails du résultat rangés dans l'encadré de la question qui les fait apparaître.
+  const productDetails = (
+    <>
+        {/* ── Détails conditionnels — un seul résultat visible à la fois (Principe 4) ── */}
+        {/* RDV-CLOSURE-PRODUCTS/P1 — suggestion explicite, jamais une vente automatique (§3-4) :
+            masquée en révision (§18) — les produits considered ont pu être modifiés après la
+            vente d'origine, les reprendre rétroactivement risquerait un décalage temporel avec
+            ce qui a réellement été discuté au moment de CETTE clôture. Les boutons manuels
+            "+ Catalogue"/"+ Produit libre" restent inchangés et disponibles dans les deux cas. */}
+        {outcomeDraft === 'sale_completed' && !showRevision ? (() => {
+          const missing = getMissingConsideredProducts()
+          if (missing.length === 0) return null
+          const allMissing = missing.length === discussedProducts.filter(p => p.considered).length
+          return (
+            <View style={styles.debriefRecap}>
+              <Text style={styles.commercialSubLabel}>{t('appointments.outcome_sale_considered_title')}</Text>
+              {missing.map((p, i) => (
+                <View key={i} style={styles.consideredProductRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
+                    <Text style={styles.consideredProductDetail}>
+                      {p.unitPriceEur != null
+                        ? `${p.quantity} × ${formatMoney(p.unitPriceEur, locale)}`
+                        : t('catalog.price_not_set')}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+              <TouchableOpacity style={styles.debriefSuggestBtn} onPress={handleReuseConsideredProducts} activeOpacity={0.8}>
+                <ArrowDown size={16} color={colors.primary} strokeWidth={2.5} />
+                <Text style={styles.debriefSuggestBtnText}>
+                  {allMissing
+                    ? t('appointments.outcome_sale_considered_reuse_all', { count: missing.length })
+                    : t('appointments.outcome_sale_considered_reuse_missing', { count: missing.length })}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )
+        })() : null}
+
+        {outcomeDraft === 'sale_completed' && outcomeDetailsDraft?.kind === 'sale_completed' ? (
+          <View style={styles.debriefRecap}>
+            <Text style={styles.saleBoxTitle}>🛒 {t('appointments.outcome_sale_products')}</Text>
+            {saleProducts.length === 0 ? (
+              <Text style={styles.saleEmptyText}>{t('appointments.outcome_sale_empty')}</Text>
+            ) : null}
+            {/* P4 §11/§12 — amount (= prix unitaire, doctrine P1) est écrit dans outcome_details
+                depuis toujours, mais n'avait jamais de champ pour le voir/l'éditer ici : ajouté ci-
+                dessous, même schéma flex/largeurs et mêmes en-têtes que "Produits discutés" plus
+                haut (§2 — une seule convention visuelle pour ce type de ligne dans tout l'écran). */}
+            {saleProducts.length > 0 ? (
+              <View style={styles.productColumnHeaderRow}>
+                <Text style={[styles.productColumnHeaderText, { flex: 1 }]}>{t('appointments.column_product')}</Text>
+                <Text style={[styles.productColumnHeaderText, { width: 48, textAlign: 'center' }]}>{t('appointments.column_quantity')}</Text>
+                <Text style={[styles.productColumnHeaderText, { width: 88, textAlign: 'center' }]}>{t('appointments.column_unit_price')}</Text>
+                <View style={{ width: 16 }} />
+              </View>
+            ) : null}
+            {(saleListExpanded ? saleProducts : saleProducts.slice(0, 3)).map((p, i) => (
+              <View key={i} style={styles.saleProductRow}>
+                <TextInput
+                  style={[styles.bizValueInput, styles.productNameInput]}
+                    multiline
+                  value={p.label}
+                  onChangeText={(v) => updateSaleProduct(i, { label: v })}
+                  placeholder={t('appointments.outcome_sale_product_placeholder')}
+                  placeholderTextColor={colors.textTertiary}
+                />
+                <TextInput
+                  style={[styles.bizValueInput, { width: 48, textAlign: 'center' }]}
+                  value={String(p.quantity)}
+                  onChangeText={(v) => updateSaleProduct(i, { quantity: Math.max(1, parseInt(v.replace(/\D/g, ''), 10) || 1) })}
+                  keyboardType="number-pad"
+                />
+                {/* §11 — prix absent = champ vide ("Prix non renseigné" en placeholder), jamais un
+                    0 artificiel écrit à la place ; `undefined` explicite quand l'utilisateur vide
+                    le champ, jamais silencieusement remplacé (même garde que Produits discutés). */}
+                <TextInput
+                  style={[styles.bizValueInput, { width: 88, textAlign: 'center' }]}
+                  value={p.amount != null ? String(p.amount) : ''}
+                  onChangeText={(v) => {
+                    const n = parseFloat(v.replace(',', '.'))
+                    updateSaleProduct(i, { amount: v.trim() === '' ? undefined : (Number.isFinite(n) && n >= 0 ? n : p.amount) })
+                  }}
+                  placeholder={t('catalog.price_not_set')}
+                  placeholderTextColor={colors.textTertiary}
+                  keyboardType="decimal-pad"
+                />
+                <TouchableOpacity onPress={() => removeSaleProduct(i)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <X size={16} color={colors.textTertiary} />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {saleProducts.length > 3 ? (
+              <TouchableOpacity onPress={() => setSaleListExpanded(v => !v)} activeOpacity={0.7}>
+                <Text style={styles.outcomeLinkText}>
+                  {saleListExpanded ? t('appointments.outcome_sale_collapse') : t('appointments.outcome_sale_expand', { count: saleProducts.length - 3 })}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            {/* P4 §11/§13 — Total, affichage pur (computeSaleTotal, même formule que la commande
+                réelle) ; masqué si aucun produit n'a encore de prix (jamais un "Total : 0,00 €"
+                artificiel, même doctrine que "Sous-total connu" plus haut). */}
+            {(() => {
+              const { sum, hasUnpriced } = computeSaleTotal(saleProducts)
+              if (saleProducts.length === 0 || sum <= 0) return null
+              const unpricedSaleCount = saleProducts.filter(p => p.amount == null).length
+              return (
+                <>
+                  <View style={styles.saleTotalRow}>
+                    <Text style={styles.saleTotalLabel}>{t('appointments.outcome_sale_total_label')}</Text>
+                    <Text style={styles.saleTotalValue}>{formatMoney(sum, locale)}</Text>
+                  </View>
+                  {hasUnpriced ? (
+                    <Text style={styles.priceWarningText}>
+                      ⚠ {t('appointments.outcome_sale_price_warning', { count: unpricedSaleCount })}
+                    </Text>
+                  ) : null}
+                </>
+              )
+            })()}
+            <View style={styles.saleAddRow}>
+              <TouchableOpacity style={styles.saleAddBtn} onPress={() => setShowSalePicker(true)} activeOpacity={0.8}>
+                <Text style={styles.saleAddBtnText}>📚 {t('appointments.outcome_sale_add_catalog')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.saleAddBtn} onPress={handleAddFreeSaleProduct} activeOpacity={0.8}>
+                <Text style={styles.saleAddBtnText}>✏️ {t('appointments.outcome_sale_add_free')}</Text>
+              </TouchableOpacity>
+            </View>
+            {saleProducts.length > 0 ? (
+              <Text style={styles.noFollowupHint}>{t('appointments.outcome_sale_order_planned')}</Text>
+            ) : null}
+            {saleProducts.length > 0 ? (
+              <View style={styles.lrpToggleRow}>
+                <Text style={styles.switchLabel}>{t('appointments.outcome_sale_is_lrp', { name: getLrpName() })}</Text>
+                <Switch value={isLrpSaleDraft} onValueChange={v => { handleToggleSaleIsLrp(v); setPurchaseType(v ? 'subscription' : purchaseType === 'subscription' ? 'simple' : purchaseType) }} trackColor={{ true: colors.secondary }} />
+              </View>
+            ) : null}
+            {/* LRP-3 §19 — jamais affiché en révision : la révision ne peut jamais avancer le
+                programme contact (upsert = mise à jour, created=false), afficher ce bloc induirait
+                l'utilisateur en erreur en laissant croire qu'une confirmation aurait un effet. */}
+            {isLrpSaleDraft && !showRevision && isModuleActive('renewals_lrp') && lrpProgramValueDraft ? (
+              <LrpProgramFields
+                candidatePrograms={activePrograms}
+                orderDate={new Date().toISOString().split('T')[0]}
+                value={lrpProgramValueDraft}
+                onChange={setLrpProgramValueDraft}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {outcomeDraft === 'interested' && outcomeDetailsDraft?.kind === 'interested' ? (
+          <View style={styles.debriefRecap}>
+
+            {/* RDV-CLOSURE-PRODUCTS/P0 — synthèse des produits déjà envisagés sur la fiche RDV
+                (discussed_products, considered=true) : aucune nouvelle donnée, aucune nouvelle
+                requête. Décochable (réutilise exactement toggleDiscussedProductConsidered/
+                commitDiscussedProducts du Lot D) plutôt qu'une seconde logique de sélection propre
+                à la clôture — décocher ici modifie réellement discussed_products, pas un état
+                temporaire de la modale. */}
+            {PRODUCT_RELATED_INTEREST_KINDS.some(k => outcomeDetailsDraft.interests.includes(k)) ? (() => {
+              const consideredEntries = discussedProducts.map((p, i) => ({ p, i })).filter(({ p }) => p.considered)
+              const { hasUnpriced } = computeConsideredTotal(discussedProducts)
+              const unpricedCount = consideredEntries.filter(({ p }) => p.unitPriceEur == null).length
+              return (
+                <View style={styles.debriefRecap}>
+                  <Text style={styles.commercialSubLabel}>{t('appointments.closure_products_title')}</Text>
+                  <View style={styles.saleAddRow}>
+                    <TouchableOpacity
+                      style={styles.saleAddBtn}
+                      onPress={() => { discussedPickerConsideredRef.current = true; setShowDiscussedPicker(true) }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.saleAddBtnText}>📚 {t('appointments.outcome_sale_add_catalog')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.closureFreeRow}>
+                    <TextInput
+                      style={[styles.detailInput, { flex: 1, marginTop: 0 }]}
+                      value={closureFreeProduct}
+                      onChangeText={setClosureFreeProduct}
+                      onSubmitEditing={addClosureFreeProduct}
+                      placeholder={t('appointments.closure_free_product_placeholder')}
+                      placeholderTextColor={colors.textTertiary}
+                      returnKeyType="done"
+                    />
+                    <TouchableOpacity
+                      style={[styles.closureFreeAddBtn, !closureFreeProduct.trim() && { opacity: 0.5 }]}
+                      onPress={addClosureFreeProduct}
+                      disabled={!closureFreeProduct.trim()}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.saleAddBtnText}>✏️ {t('appointments.closure_free_product_add')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {consideredEntries.length === 0 ? (
+                    <Text style={styles.noFollowupHint}>{t('appointments.closure_products_empty_add')}</Text>
+                  ) : (
+                    <>
+                      {consideredEntries.map(({ p, i }) => (
+                        <TouchableOpacity key={i} style={styles.consideredProductRow} onPress={() => toggleDiscussedProductConsidered(i)} activeOpacity={0.75}>
+                          <View style={[styles.taskCheckBox, { backgroundColor: colors.success, borderColor: colors.success }]}>
+                            <Check size={12} color="#fff" strokeWidth={3} />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
+                            <Text style={styles.consideredProductDetail}>
+                              {p.unitPriceEur != null
+                                ? `${p.quantity} × ${formatMoney(p.unitPriceEur, locale)} = ${formatMoney(p.quantity * p.unitPriceEur, locale)}`
+                                : t('catalog.price_not_set')}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      ))}
+                      {hasUnpriced ? (
+                        <Text style={styles.priceWarningText}>
+                          ⚠ {t('appointments.considered_products_price_warning', { count: unpricedCount })}
+                        </Text>
+                      ) : null}
+                      {/* §8 — affiche la valeur déjà établie sur la fiche (manuelle ou auto-calculée
+                          en amont), ne recalcule jamais une valeur propre à cette modale, n'invente
+                          jamais 0 € si elle est absente. */}
+                      {estValue.trim() ? (
+                        <View style={styles.debriefRecapRow}>
+                          <Text style={styles.debriefRecapLabel}>{t('appointments.field_value')}</Text>
+                          <Text style={styles.debriefRecapValue}>{formatMoney(parseFloat(estValue), locale)}</Text>
+                        </View>
+                      ) : null}
+                    </>
+                  )}
+                </View>
+              )
+            })() : null}
+
+            <TextInput
+              style={styles.detailInput}
+              value={outcomeDetailsDraft.freeText ?? ''}
+              onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'interested' ? { ...prev, freeText: v } : prev)}
+              placeholder={t('appointments.outcome_interested_free_text_placeholder')}
+              placeholderTextColor={colors.textTertiary}
+            />
+            {/* RDV-CLOSURE-PRODUCTS/P2 — masqué en révision (§13), comme la reprise Vente
+                réalisée du P1 : les produits considered ont pu changer depuis la clôture
+                d'origine, éviter tout raccourci ambigu sur un RDV déjà completed. Le bouton
+                générique reste disponible à l'identique dans les deux modes. */}
+            {(() => {
+              const consideredForReco = !showRevision
+                ? discussedProducts.map((p, i) => ({ p, i })).filter(({ p }) => p.considered)
+                : []
+              const contextualLabel = consideredForReco.length > 0
+                ? t('appointments.outcome_interested_create_reco_from_considered', { count: consideredForReco.length })
+                : t('appointments.outcome_interested_create_reco')
+              const canEnable = !!outcomeDetailsDraft.interests.length || !!outcomeDetailsDraft.freeText?.trim() || consideredForReco.length > 0
+              return (
+                <>
+                  <TouchableOpacity
+                    style={[styles.debriefSecondaryBtnStandalone, !recommendationPlanned && !canEnable && styles.saveBtnDisabled]}
+                    onPress={toggleRecommendationPlanned}
+                    disabled={!recommendationPlanned && !canEnable}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.debriefSecondaryBtnText}>
+                      {recommendationPlanned ? t('appointments.outcome_interested_reco_remove_plan') : contextualLabel}
+                    </Text>
+                  </TouchableOpacity>
+                  {recommendationPlanned && consideredForReco.length > 0 ? (
+                    <View style={styles.debriefRecap}>
+                      {/* RDV-CLOSURE-PRODUCTS/P2.1 — sélection UNIQUE (1 recommandation = 1
+                          produit, audit P2) : choisir une ligne désélectionne implicitement
+                          toute autre, re-cliquer la ligne déjà choisie désélectionne (aucun
+                          choix reste une valeur valide, Test D). Même habillage visuel que les
+                          cases à cocher du reste de la modale, comportement radio. */}
+                      <Text style={styles.commercialSubLabel}>{t('appointments.outcome_interested_reco_choose_product_title')}</Text>
+                      {consideredForReco.map(({ p, i }) => {
+                        const active = recommendationProductIndex === i
+                        return (
+                          <TouchableOpacity key={i} style={styles.consideredProductRow} onPress={() => selectRecommendationProductIndex(i)} activeOpacity={0.75}>
+                            <View style={[styles.taskCheckBox, active && { backgroundColor: colors.success, borderColor: colors.success }]}>
+                              {active && <Check size={12} color="#fff" strokeWidth={3} />}
+                            </View>
+                            <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
+                          </TouchableOpacity>
+                        )
+                      })}
+                    </View>
+                  ) : null}
+                </>
+              )
+            })()}
+            {recommendationPlanned ? (
+              <Text style={styles.noFollowupHint}>{t('appointments.outcome_interested_reco_planned')}</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+      {productAnswer === 'not_now' ? (
+        <>
+          {outcomeDraft === 'not_interested' && outcomeDetailsDraft?.kind === 'not_interested' ? (
+            <View style={styles.debriefRecap}>
+              <Text style={styles.commercialSubLabel}>{t('appointments.outcome_not_interested_reason')}</Text>
+              <View style={styles.statusPills}>
+                {NOT_INTERESTED_REASON_PILLS.map(reason => {
+                  const active = outcomeDetailsDraft.reason === reason
+                  return (
+                    <TouchableOpacity key={reason} onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reason } : prev)} style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]} activeOpacity={0.75}>
+                      <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }, active && { fontFamily: fonts.semibold }]}>
+                        {t(`not_interested_reasons.${reason}` as any)}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
+              {outcomeDetailsDraft.reason === 'other' ? (
+                <TextInput
+                  style={styles.detailInput}
+                  value={outcomeDetailsDraft.reasonOtherText ?? ''}
+                  onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reasonOtherText: v } : prev)}
+                  placeholder={t('appointments.outcome_not_interested_other_placeholder')}
+                  placeholderTextColor={colors.textTertiary}
+                />
+              ) : null}
+              <View style={styles.noFollowupRow}>
+                <TouchableOpacity
+                  style={styles.taskCheck}
+                  onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, canBeRecontacted: !prev.canBeRecontacted } : prev)}
+                >
+                  <View style={[styles.taskCheckBox, outcomeDetailsDraft.canBeRecontacted && { backgroundColor: colors.success, borderColor: colors.success }]}>
+                    {outcomeDetailsDraft.canBeRecontacted && <Check size={12} color="#fff" strokeWidth={3} />}
+                  </View>
+                </TouchableOpacity>
+                <Text style={styles.followupPlanLabel}>{t('appointments.outcome_not_interested_recontact')}</Text>
+              </View>
+            </View>
+          ) : null}
+
+        </>
+      ) : null}
+    </>
+  )
+  const partnerDetails = (
+    <>
+        {outcomeDraft === 'partner_potential' && outcomeDetailsDraft?.kind === 'partner_potential' ? (
+          <View style={styles.debriefRecap}>
+            {([
+              ['interestArea', 'outcome_partner_potential_interest_area'],
+              ['motivation', 'outcome_partner_potential_motivation'],
+              ['objective', 'outcome_partner_potential_objective'],
+              ['availability', 'outcome_partner_potential_availability'],
+              ['mainObjection', 'outcome_partner_potential_objection'],
+              ['comment', 'outcome_partner_potential_comment'],
+            ] as const).map(([field, key]) => (
+              <View key={field} style={{ marginBottom: 8 }}>
+                <Text style={styles.followupPlanDelayLabel}>{t(`appointments.${key}` as any)}</Text>
+                <TextInput
+                  style={[styles.detailInput, styles.detailInputMultiline]}
+                  multiline
+                  value={(outcomeDetailsDraft as PartnerPotentialDetails)[field] ?? ''}
+                  onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'partner_potential' ? { ...prev, [field]: v } : prev)}
+                  placeholderTextColor={colors.textTertiary}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {outcomeDraft === 'partner_recruited' && outcomeDetailsDraft?.kind === 'partner_recruited' ? (
+          <View style={styles.debriefRecap}>
+            {([
+              ['startDate', 'outcome_partner_recruited_start_date'],
+              ['initialObjective', 'outcome_partner_recruited_objective'],
+              ['mainNeed', 'outcome_partner_recruited_need'],
+              ['comment', 'outcome_partner_recruited_comment'],
+            ] as const).filter(([field]) => field === 'startDate' || showRecruitDetails).map(([field, key]) => (
+              <View key={field} style={{ marginBottom: 8 }}>
+                <Text style={styles.followupPlanDelayLabel}>{t(`appointments.${key}` as any)}</Text>
+                <TextInput
+                  style={[styles.detailInput, field !== 'startDate' && styles.detailInputMultiline]}
+                  multiline={field !== 'startDate'}
+                  value={(outcomeDetailsDraft as PartnerRecruitedDetails)[field] ?? ''}
+                  onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'partner_recruited' ? { ...prev, [field]: v } : prev)}
+                  placeholderTextColor={colors.textTertiary}
+                />
+              </View>
+            ))}
+            {!showRecruitDetails ? (
+              <TouchableOpacity onPress={() => setShowRecruitDetails(true)} style={styles.addFollowupLink} activeOpacity={0.7}>
+                <Text style={styles.addFollowupLinkText}>＋ {t('appointments.recruit_more_details')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {clientInfo && !isDistributorStage ? (
+              <Text style={styles.noFollowupHint}>{t('appointments.outcome_partner_recruited_role_hint')}</Text>
+            ) : null}
+          </View>
+        ) : null}
+
+      {productAnswer !== 'not_now' ? (
+        <>
+          {outcomeDraft === 'not_interested' && outcomeDetailsDraft?.kind === 'not_interested' ? (
+            <View style={styles.debriefRecap}>
+              <Text style={styles.commercialSubLabel}>{t('appointments.outcome_not_interested_reason')}</Text>
+              <View style={styles.statusPills}>
+                {NOT_INTERESTED_REASON_PILLS.map(reason => {
+                  const active = outcomeDetailsDraft.reason === reason
+                  return (
+                    <TouchableOpacity key={reason} onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reason } : prev)} style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]} activeOpacity={0.75}>
+                      <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }, active && { fontFamily: fonts.semibold }]}>
+                        {t(`not_interested_reasons.${reason}` as any)}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
+              </View>
+              {outcomeDetailsDraft.reason === 'other' ? (
+                <TextInput
+                  style={styles.detailInput}
+                  value={outcomeDetailsDraft.reasonOtherText ?? ''}
+                  onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reasonOtherText: v } : prev)}
+                  placeholder={t('appointments.outcome_not_interested_other_placeholder')}
+                  placeholderTextColor={colors.textTertiary}
+                />
+              ) : null}
+              <View style={styles.noFollowupRow}>
+                <TouchableOpacity
+                  style={styles.taskCheck}
+                  onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, canBeRecontacted: !prev.canBeRecontacted } : prev)}
+                >
+                  <View style={[styles.taskCheckBox, outcomeDetailsDraft.canBeRecontacted && { backgroundColor: colors.success, borderColor: colors.success }]}>
+                    {outcomeDetailsDraft.canBeRecontacted && <Check size={12} color="#fff" strokeWidth={3} />}
+                  </View>
+                </TouchableOpacity>
+                <Text style={styles.followupPlanLabel}>{t('appointments.outcome_not_interested_recontact')}</Text>
+              </View>
+            </View>
+          ) : null}
+
+        </>
+      ) : null}
+    </>
+  )
+
   const outcomePlanSections = (
     <>
       {stepHeader(showDebrief ? 2 : null, t('appointments.field_outcome'))}
@@ -3084,8 +3781,8 @@ export default function AppointmentDetailScreen() {
           ? (afterPicked === 'customer' ? 'bought' : null)
           : (afterPicked === 'distributor' ? 'recruited' : null)
         return (
-          <View key={axis} style={styles.answerBlock}>
-            <Text style={styles.answerAxisLabel}>{axis === 'product' ? '🛍️' : '🤝'} {t(`appointments.axis_${axis}`)}</Text>
+          <View key={axis} style={[styles.answerBlock, axis === 'product' ? styles.answerBlockProduct : styles.answerBlockPartner]}>
+            <Text style={[styles.answerAxisLabel, { color: axis === 'product' ? colors.secondary : colors.tertiary }]}>{axis === 'product' ? '🛍️' : '🤝'} {t(`appointments.axis_${axis}`)}</Text>
             <View style={styles.outcomeGrid}>
               {answers.map(answer => {
                 const active = current === answer
@@ -3120,30 +3817,16 @@ export default function AppointmentDetailScreen() {
               })}
             </View>
             {axis === 'product' ? productPrecision : partnerPrecision}
+            <View style={styles.answerDetails}>{axis === 'product' ? productDetails : partnerDetails}</View>
           </View>
         )
       })}
 
-      {productAnswer || partnerAnswer ? (() => {
-        const name = clientInfo?.first_name || clientInfo?.full_name?.split(' ')[0] || ''
-        const withDetail = (text: string, detail: string[]) => detail.length > 0 ? `${text} (${detail.join(', ').toLowerCase()})` : text
-        const productDetail = productAnswer === 'bought' && purchaseType ? [t(`appointments.purchase_${purchaseType}`)]
-          : productAnswer === 'interested' ? productInterests.filter(c => c !== 'other').map(c => t(`outcome_interest_kinds.${c}` as any))
-            .concat(productInterests.includes('other') && productInterestOther.trim() ? [productInterestOther.trim()] : [])
-          : []
-        const partnerDetail = partnerAnswer === 'recruited' || partnerAnswer === 'interested'
-          ? partnerInterests.filter(c => c !== 'other').map(c => t(`appointments.partner_interest_${c}`))
-            .concat(partnerInterests.includes('other') && partnerInterestOther.trim() ? [partnerInterestOther.trim()] : [])
-          : []
-        const parts = [
-          productAnswer && productAnswer !== 'none' ? withDetail(t(`appointments.summary_product_${productAnswer}`), productDetail) : null,
-          partnerAnswer && partnerAnswer !== 'none' ? withDetail(t(`appointments.summary_partner_${partnerAnswer}`), partnerDetail) : null,
-        ].filter(Boolean)
-        const sentence = parts.length > 0
-          ? t('appointments.summary_sentence', { name, parts: parts.join(t('appointments.summary_and')) })
-          : t('appointments.summary_nothing')
-        return <Text style={styles.answerSummary}>📝 {sentence}</Text>
-      })() : null}
+      {productAnswer || partnerAnswer ? (
+        <Text style={styles.answerSummary}>📝 {buildAnswerSentence(t, clientInfo?.first_name || clientInfo?.full_name?.split(' ')[0] || '', {
+          product: productAnswer, partner: partnerAnswer, purchaseType, productInterests, productInterestOther, partnerInterests, partnerInterestOther,
+        })}</Text>
+      ) : null}
       {debriefAttempted && !outcomeDraft ? (
         <Text style={styles.debriefFieldError}>{t('appointments.error_outcome_required')}</Text>
       ) : null}
@@ -3159,363 +3842,6 @@ export default function AppointmentDetailScreen() {
               <Text style={styles.switchConfirmBtnText}>{t('appointments.outcome_switch_confirm_action')}</Text>
             </TouchableOpacity>
           </View>
-        </View>
-      ) : null}
-
-      {/* ── Détails conditionnels — un seul résultat visible à la fois (Principe 4) ── */}
-      {/* RDV-CLOSURE-PRODUCTS/P1 — suggestion explicite, jamais une vente automatique (§3-4) :
-          masquée en révision (§18) — les produits considered ont pu être modifiés après la
-          vente d'origine, les reprendre rétroactivement risquerait un décalage temporel avec
-          ce qui a réellement été discuté au moment de CETTE clôture. Les boutons manuels
-          "+ Catalogue"/"+ Produit libre" restent inchangés et disponibles dans les deux cas. */}
-      {outcomeDraft === 'sale_completed' && !showRevision ? (() => {
-        const missing = getMissingConsideredProducts()
-        if (missing.length === 0) return null
-        const allMissing = missing.length === discussedProducts.filter(p => p.considered).length
-        return (
-          <View style={styles.debriefRecap}>
-            <Text style={styles.commercialSubLabel}>{t('appointments.outcome_sale_considered_title')}</Text>
-            {missing.map((p, i) => (
-              <View key={i} style={styles.consideredProductRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
-                  <Text style={styles.consideredProductDetail}>
-                    {p.unitPriceEur != null
-                      ? `${p.quantity} × ${formatMoney(p.unitPriceEur, locale)}`
-                      : t('catalog.price_not_set')}
-                  </Text>
-                </View>
-              </View>
-            ))}
-            <TouchableOpacity style={styles.debriefSuggestBtn} onPress={handleReuseConsideredProducts} activeOpacity={0.8}>
-              <ArrowDown size={16} color={colors.primary} strokeWidth={2.5} />
-              <Text style={styles.debriefSuggestBtnText}>
-                {allMissing
-                  ? t('appointments.outcome_sale_considered_reuse_all', { count: missing.length })
-                  : t('appointments.outcome_sale_considered_reuse_missing', { count: missing.length })}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )
-      })() : null}
-
-      {outcomeDraft === 'sale_completed' && outcomeDetailsDraft?.kind === 'sale_completed' ? (
-        <View style={styles.debriefRecap}>
-          <Text style={styles.saleBoxTitle}>🛒 {t('appointments.outcome_sale_products')}</Text>
-          {saleProducts.length === 0 ? (
-            <Text style={styles.saleEmptyText}>{t('appointments.outcome_sale_empty')}</Text>
-          ) : null}
-          {/* P4 §11/§12 — amount (= prix unitaire, doctrine P1) est écrit dans outcome_details
-              depuis toujours, mais n'avait jamais de champ pour le voir/l'éditer ici : ajouté ci-
-              dessous, même schéma flex/largeurs et mêmes en-têtes que "Produits discutés" plus
-              haut (§2 — une seule convention visuelle pour ce type de ligne dans tout l'écran). */}
-          {saleProducts.length > 0 ? (
-            <View style={styles.productColumnHeaderRow}>
-              <Text style={[styles.productColumnHeaderText, { flex: 1 }]}>{t('appointments.column_product')}</Text>
-              <Text style={[styles.productColumnHeaderText, { width: 48, textAlign: 'center' }]}>{t('appointments.column_quantity')}</Text>
-              <Text style={[styles.productColumnHeaderText, { width: 88, textAlign: 'center' }]}>{t('appointments.column_unit_price')}</Text>
-              <View style={{ width: 16 }} />
-            </View>
-          ) : null}
-          {(saleListExpanded ? saleProducts : saleProducts.slice(0, 3)).map((p, i) => (
-            <View key={i} style={styles.saleProductRow}>
-              <TextInput
-                style={[styles.bizValueInput, styles.productNameInput]}
-                  multiline
-                value={p.label}
-                onChangeText={(v) => updateSaleProduct(i, { label: v })}
-                placeholder={t('appointments.outcome_sale_product_placeholder')}
-                placeholderTextColor={colors.textTertiary}
-              />
-              <TextInput
-                style={[styles.bizValueInput, { width: 48, textAlign: 'center' }]}
-                value={String(p.quantity)}
-                onChangeText={(v) => updateSaleProduct(i, { quantity: Math.max(1, parseInt(v.replace(/\D/g, ''), 10) || 1) })}
-                keyboardType="number-pad"
-              />
-              {/* §11 — prix absent = champ vide ("Prix non renseigné" en placeholder), jamais un
-                  0 artificiel écrit à la place ; `undefined` explicite quand l'utilisateur vide
-                  le champ, jamais silencieusement remplacé (même garde que Produits discutés). */}
-              <TextInput
-                style={[styles.bizValueInput, { width: 88, textAlign: 'center' }]}
-                value={p.amount != null ? String(p.amount) : ''}
-                onChangeText={(v) => {
-                  const n = parseFloat(v.replace(',', '.'))
-                  updateSaleProduct(i, { amount: v.trim() === '' ? undefined : (Number.isFinite(n) && n >= 0 ? n : p.amount) })
-                }}
-                placeholder={t('catalog.price_not_set')}
-                placeholderTextColor={colors.textTertiary}
-                keyboardType="decimal-pad"
-              />
-              <TouchableOpacity onPress={() => removeSaleProduct(i)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <X size={16} color={colors.textTertiary} />
-              </TouchableOpacity>
-            </View>
-          ))}
-          {saleProducts.length > 3 ? (
-            <TouchableOpacity onPress={() => setSaleListExpanded(v => !v)} activeOpacity={0.7}>
-              <Text style={styles.outcomeLinkText}>
-                {saleListExpanded ? t('appointments.outcome_sale_collapse') : t('appointments.outcome_sale_expand', { count: saleProducts.length - 3 })}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-          {/* P4 §11/§13 — Total, affichage pur (computeSaleTotal, même formule que la commande
-              réelle) ; masqué si aucun produit n'a encore de prix (jamais un "Total : 0,00 €"
-              artificiel, même doctrine que "Sous-total connu" plus haut). */}
-          {(() => {
-            const { sum, hasUnpriced } = computeSaleTotal(saleProducts)
-            if (saleProducts.length === 0 || sum <= 0) return null
-            const unpricedSaleCount = saleProducts.filter(p => p.amount == null).length
-            return (
-              <>
-                <View style={styles.saleTotalRow}>
-                  <Text style={styles.saleTotalLabel}>{t('appointments.outcome_sale_total_label')}</Text>
-                  <Text style={styles.saleTotalValue}>{formatMoney(sum, locale)}</Text>
-                </View>
-                {hasUnpriced ? (
-                  <Text style={styles.priceWarningText}>
-                    ⚠ {t('appointments.outcome_sale_price_warning', { count: unpricedSaleCount })}
-                  </Text>
-                ) : null}
-              </>
-            )
-          })()}
-          <View style={styles.saleAddRow}>
-            <TouchableOpacity style={styles.saleAddBtn} onPress={() => setShowSalePicker(true)} activeOpacity={0.8}>
-              <Text style={styles.saleAddBtnText}>📚 {t('appointments.outcome_sale_add_catalog')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.saleAddBtn} onPress={handleAddFreeSaleProduct} activeOpacity={0.8}>
-              <Text style={styles.saleAddBtnText}>✏️ {t('appointments.outcome_sale_add_free')}</Text>
-            </TouchableOpacity>
-          </View>
-          {saleProducts.length > 0 ? (
-            <Text style={styles.noFollowupHint}>{t('appointments.outcome_sale_order_planned')}</Text>
-          ) : null}
-          {saleProducts.length > 0 ? (
-            <View style={styles.lrpToggleRow}>
-              <Text style={styles.switchLabel}>{t('appointments.outcome_sale_is_lrp', { name: getLrpName() })}</Text>
-              <Switch value={isLrpSaleDraft} onValueChange={v => { handleToggleSaleIsLrp(v); setPurchaseType(v ? 'subscription' : purchaseType === 'subscription' ? 'simple' : purchaseType) }} trackColor={{ true: colors.secondary }} />
-            </View>
-          ) : null}
-          {/* LRP-3 §19 — jamais affiché en révision : la révision ne peut jamais avancer le
-              programme contact (upsert = mise à jour, created=false), afficher ce bloc induirait
-              l'utilisateur en erreur en laissant croire qu'une confirmation aurait un effet. */}
-          {isLrpSaleDraft && !showRevision && isModuleActive('renewals_lrp') && lrpProgramValueDraft ? (
-            <LrpProgramFields
-              candidatePrograms={activePrograms}
-              orderDate={new Date().toISOString().split('T')[0]}
-              value={lrpProgramValueDraft}
-              onChange={setLrpProgramValueDraft}
-            />
-          ) : null}
-        </View>
-      ) : null}
-
-      {outcomeDraft === 'interested' && outcomeDetailsDraft?.kind === 'interested' ? (
-        <View style={styles.debriefRecap}>
-
-          {/* RDV-CLOSURE-PRODUCTS/P0 — synthèse des produits déjà envisagés sur la fiche RDV
-              (discussed_products, considered=true) : aucune nouvelle donnée, aucune nouvelle
-              requête. Décochable (réutilise exactement toggleDiscussedProductConsidered/
-              commitDiscussedProducts du Lot D) plutôt qu'une seconde logique de sélection propre
-              à la clôture — décocher ici modifie réellement discussed_products, pas un état
-              temporaire de la modale. */}
-          {PRODUCT_RELATED_INTEREST_KINDS.some(k => outcomeDetailsDraft.interests.includes(k)) ? (() => {
-            const consideredEntries = discussedProducts.map((p, i) => ({ p, i })).filter(({ p }) => p.considered)
-            const { hasUnpriced } = computeConsideredTotal(discussedProducts)
-            const unpricedCount = consideredEntries.filter(({ p }) => p.unitPriceEur == null).length
-            return (
-              <View style={styles.debriefRecap}>
-                <Text style={styles.commercialSubLabel}>{t('appointments.closure_products_title')}</Text>
-                {consideredEntries.length === 0 ? (
-                  <Text style={styles.noFollowupHint}>{t('appointments.closure_products_empty')}</Text>
-                ) : (
-                  <>
-                    {consideredEntries.map(({ p, i }) => (
-                      <TouchableOpacity key={i} style={styles.consideredProductRow} onPress={() => toggleDiscussedProductConsidered(i)} activeOpacity={0.75}>
-                        <View style={[styles.taskCheckBox, { backgroundColor: colors.success, borderColor: colors.success }]}>
-                          <Check size={12} color="#fff" strokeWidth={3} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
-                          <Text style={styles.consideredProductDetail}>
-                            {p.unitPriceEur != null
-                              ? `${p.quantity} × ${formatMoney(p.unitPriceEur, locale)} = ${formatMoney(p.quantity * p.unitPriceEur, locale)}`
-                              : t('catalog.price_not_set')}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    ))}
-                    {hasUnpriced ? (
-                      <Text style={styles.priceWarningText}>
-                        ⚠ {t('appointments.considered_products_price_warning', { count: unpricedCount })}
-                      </Text>
-                    ) : null}
-                    {/* §8 — affiche la valeur déjà établie sur la fiche (manuelle ou auto-calculée
-                        en amont), ne recalcule jamais une valeur propre à cette modale, n'invente
-                        jamais 0 € si elle est absente. */}
-                    {estValue.trim() ? (
-                      <View style={styles.debriefRecapRow}>
-                        <Text style={styles.debriefRecapLabel}>{t('appointments.field_value')}</Text>
-                        <Text style={styles.debriefRecapValue}>{formatMoney(parseFloat(estValue), locale)}</Text>
-                      </View>
-                    ) : null}
-                  </>
-                )}
-              </View>
-            )
-          })() : null}
-
-          <TextInput
-            style={styles.detailInput}
-            value={outcomeDetailsDraft.freeText ?? ''}
-            onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'interested' ? { ...prev, freeText: v } : prev)}
-            placeholder={t('appointments.outcome_interested_free_text_placeholder')}
-            placeholderTextColor={colors.textTertiary}
-          />
-          {/* RDV-CLOSURE-PRODUCTS/P2 — masqué en révision (§13), comme la reprise Vente
-              réalisée du P1 : les produits considered ont pu changer depuis la clôture
-              d'origine, éviter tout raccourci ambigu sur un RDV déjà completed. Le bouton
-              générique reste disponible à l'identique dans les deux modes. */}
-          {(() => {
-            const consideredForReco = !showRevision
-              ? discussedProducts.map((p, i) => ({ p, i })).filter(({ p }) => p.considered)
-              : []
-            const contextualLabel = consideredForReco.length > 0
-              ? t('appointments.outcome_interested_create_reco_from_considered', { count: consideredForReco.length })
-              : t('appointments.outcome_interested_create_reco')
-            const canEnable = !!outcomeDetailsDraft.interests.length || !!outcomeDetailsDraft.freeText?.trim() || consideredForReco.length > 0
-            return (
-              <>
-                <TouchableOpacity
-                  style={[styles.debriefSecondaryBtnStandalone, !recommendationPlanned && !canEnable && styles.saveBtnDisabled]}
-                  onPress={toggleRecommendationPlanned}
-                  disabled={!recommendationPlanned && !canEnable}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.debriefSecondaryBtnText}>
-                    {recommendationPlanned ? t('appointments.outcome_interested_reco_remove_plan') : contextualLabel}
-                  </Text>
-                </TouchableOpacity>
-                {recommendationPlanned && consideredForReco.length > 0 ? (
-                  <View style={styles.debriefRecap}>
-                    {/* RDV-CLOSURE-PRODUCTS/P2.1 — sélection UNIQUE (1 recommandation = 1
-                        produit, audit P2) : choisir une ligne désélectionne implicitement
-                        toute autre, re-cliquer la ligne déjà choisie désélectionne (aucun
-                        choix reste une valeur valide, Test D). Même habillage visuel que les
-                        cases à cocher du reste de la modale, comportement radio. */}
-                    <Text style={styles.commercialSubLabel}>{t('appointments.outcome_interested_reco_choose_product_title')}</Text>
-                    {consideredForReco.map(({ p, i }) => {
-                      const active = recommendationProductIndex === i
-                      return (
-                        <TouchableOpacity key={i} style={styles.consideredProductRow} onPress={() => selectRecommendationProductIndex(i)} activeOpacity={0.75}>
-                          <View style={[styles.taskCheckBox, active && { backgroundColor: colors.success, borderColor: colors.success }]}>
-                            {active && <Check size={12} color="#fff" strokeWidth={3} />}
-                          </View>
-                          <Text style={styles.consideredProductLabel} numberOfLines={1}>{p.label}</Text>
-                        </TouchableOpacity>
-                      )
-                    })}
-                  </View>
-                ) : null}
-              </>
-            )
-          })()}
-          {recommendationPlanned ? (
-            <Text style={styles.noFollowupHint}>{t('appointments.outcome_interested_reco_planned')}</Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {outcomeDraft === 'not_interested' && outcomeDetailsDraft?.kind === 'not_interested' ? (
-        <View style={styles.debriefRecap}>
-          <Text style={styles.commercialSubLabel}>{t('appointments.outcome_not_interested_reason')}</Text>
-          <View style={styles.statusPills}>
-            {NOT_INTERESTED_REASON_PILLS.map(reason => {
-              const active = outcomeDetailsDraft.reason === reason
-              return (
-                <TouchableOpacity key={reason} onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reason } : prev)} style={[styles.statusPill, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]} activeOpacity={0.75}>
-                  <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }, active && { fontFamily: fonts.semibold }]}>
-                    {t(`not_interested_reasons.${reason}` as any)}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
-          </View>
-          {outcomeDetailsDraft.reason === 'other' ? (
-            <TextInput
-              style={styles.detailInput}
-              value={outcomeDetailsDraft.reasonOtherText ?? ''}
-              onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, reasonOtherText: v } : prev)}
-              placeholder={t('appointments.outcome_not_interested_other_placeholder')}
-              placeholderTextColor={colors.textTertiary}
-            />
-          ) : null}
-          <View style={styles.noFollowupRow}>
-            <TouchableOpacity
-              style={styles.taskCheck}
-              onPress={() => setOutcomeDetailsDraft(prev => prev?.kind === 'not_interested' ? { ...prev, canBeRecontacted: !prev.canBeRecontacted } : prev)}
-            >
-              <View style={[styles.taskCheckBox, outcomeDetailsDraft.canBeRecontacted && { backgroundColor: colors.success, borderColor: colors.success }]}>
-                {outcomeDetailsDraft.canBeRecontacted && <Check size={12} color="#fff" strokeWidth={3} />}
-              </View>
-            </TouchableOpacity>
-            <Text style={styles.followupPlanLabel}>{t('appointments.outcome_not_interested_recontact')}</Text>
-          </View>
-        </View>
-      ) : null}
-
-      {outcomeDraft === 'partner_potential' && outcomeDetailsDraft?.kind === 'partner_potential' ? (
-        <View style={styles.debriefRecap}>
-          {([
-            ['interestArea', 'outcome_partner_potential_interest_area'],
-            ['motivation', 'outcome_partner_potential_motivation'],
-            ['objective', 'outcome_partner_potential_objective'],
-            ['availability', 'outcome_partner_potential_availability'],
-            ['mainObjection', 'outcome_partner_potential_objection'],
-            ['comment', 'outcome_partner_potential_comment'],
-          ] as const).map(([field, key]) => (
-            <View key={field} style={{ marginBottom: 8 }}>
-              <Text style={styles.followupPlanDelayLabel}>{t(`appointments.${key}` as any)}</Text>
-              <TextInput
-                style={[styles.detailInput, styles.detailInputMultiline]}
-                multiline
-                value={(outcomeDetailsDraft as PartnerPotentialDetails)[field] ?? ''}
-                onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'partner_potential' ? { ...prev, [field]: v } : prev)}
-                placeholderTextColor={colors.textTertiary}
-              />
-            </View>
-          ))}
-        </View>
-      ) : null}
-
-      {outcomeDraft === 'partner_recruited' && outcomeDetailsDraft?.kind === 'partner_recruited' ? (
-        <View style={styles.debriefRecap}>
-          {([
-            ['startDate', 'outcome_partner_recruited_start_date'],
-            ['initialObjective', 'outcome_partner_recruited_objective'],
-            ['mainNeed', 'outcome_partner_recruited_need'],
-            ['comment', 'outcome_partner_recruited_comment'],
-          ] as const).filter(([field]) => field === 'startDate' || showRecruitDetails).map(([field, key]) => (
-            <View key={field} style={{ marginBottom: 8 }}>
-              <Text style={styles.followupPlanDelayLabel}>{t(`appointments.${key}` as any)}</Text>
-              <TextInput
-                style={[styles.detailInput, field !== 'startDate' && styles.detailInputMultiline]}
-                multiline={field !== 'startDate'}
-                value={(outcomeDetailsDraft as PartnerRecruitedDetails)[field] ?? ''}
-                onChangeText={(v) => setOutcomeDetailsDraft(prev => prev?.kind === 'partner_recruited' ? { ...prev, [field]: v } : prev)}
-                placeholderTextColor={colors.textTertiary}
-              />
-            </View>
-          ))}
-          {!showRecruitDetails ? (
-            <TouchableOpacity onPress={() => setShowRecruitDetails(true)} style={styles.addFollowupLink} activeOpacity={0.7}>
-              <Text style={styles.addFollowupLinkText}>＋ {t('appointments.recruit_more_details')}</Text>
-            </TouchableOpacity>
-          ) : null}
-          {clientInfo && !isDistributorStage ? (
-            <Text style={styles.noFollowupHint}>{t('appointments.outcome_partner_recruited_role_hint')}</Text>
-          ) : null}
         </View>
       ) : null}
 
@@ -3645,6 +3971,9 @@ export default function AppointmentDetailScreen() {
                       onPress={() => {
                         const willCreate = !followupPlan[key].create
                         setFollowupPlan(prev => ({ ...prev, [key]: { ...prev[key], create: willCreate } }))
+                        if (key === 'objection_task' && willCreate && taskSources.length === 0) {
+                          setTaskSources([...(objections.trim() ? ['objections' as const] : []), ...(needsIdentified.trim() ? ['needs' as const] : [])])
+                        }
                         // Exclusivité mutuelle : sélectionner une action décoche « Aucune suite ».
                         if (willCreate) setNoFollowupRequired(false)
                       }}
@@ -3653,7 +3982,47 @@ export default function AppointmentDetailScreen() {
                         {item.create && <Check size={12} color="#fff" strokeWidth={3} />}
                       </View>
                     </TouchableOpacity>
-                    <Text style={[styles.followupPlanLabel, !item.create && { color: colors.textTertiary }]}>{t(labelKey as any)}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.followupPlanLabel, !item.create && { color: colors.textTertiary }]}>{t(labelKey as any)}</Text>
+                      {key === 'objection_task' && item.create ? (
+                        <>
+                          <View style={styles.taskSourceRow}>
+                            <Text style={styles.followupPlanDelayLabel}>{t('appointments.task_sources_label')}</Text>
+                            {(['objections', 'needs'] as const).filter(src => (src === 'objections' ? objections : needsIdentified).trim()).map(src => {
+                              const active = taskSources.includes(src)
+                              return (
+                                <TouchableOpacity
+                                  key={src}
+                                  onPress={() => {
+                                    const next = active ? taskSources.filter(x => x !== src) : [...taskSources, src]
+                                    setTaskSources(next)
+                                    if (next.length === 0) setFollowupPlan(prev => ({ ...prev, objection_task: { ...prev.objection_task, create: false } }))
+                                  }}
+                                  style={[styles.statusPill, styles.taskSourceChip, active && { backgroundColor: colors.primaryLight, borderColor: colors.primary }]}
+                                  activeOpacity={0.75}
+                                  accessibilityState={{ selected: active }}
+                                >
+                                  <Text style={[styles.statusPillText, { color: active ? colors.primary : colors.textSecondary }]}>
+                                    {active ? '✓ ' : ''}{t(src === 'objections' ? 'appointments.field_objections' : 'appointments.task_source_needs')}
+                                  </Text>
+                                </TouchableOpacity>
+                              )
+                            })}
+                          </View>
+                          {taskSources.map(src => {
+                            const text = (src === 'objections' ? objections : needsIdentified).trim()
+                            return text ? (
+                              <Text key={src} style={styles.planItemExcerpt} numberOfLines={3}>
+                                {t(src === 'objections' ? 'appointments.field_objections' : 'appointments.task_source_needs')} : « {text} »
+                              </Text>
+                            ) : null
+                          })}
+                        </>
+                      ) : null}
+                    </View>
+                    {item.create && key === 'objection_task' ? (
+                      <AutomationChannelPicker compact value={replyChannel} onChange={setReplyChannel} />
+                    ) : null}
                     {item.create && (
                       <View style={styles.followupPlanDelay}>
                         <Text style={styles.followupPlanDelayLabel}>{t('appointments.debrief_followup_days_label')}</Text>
@@ -3676,6 +4045,51 @@ export default function AppointmentDetailScreen() {
             {personalFollowupRow}
             {nextRdvRow}
             {legacyRelanceRow}
+            {draftTasks.map(task => (
+              <View key={task.key} style={styles.draftTaskRow}>
+                <Text style={styles.draftTaskIcon}>📝</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.followupPlanLabel} numberOfLines={2}>{task.title}</Text>
+                  <Text style={styles.personalMeta}>{t('appointments.task_internal')} · {delayLabel(task.days, t)}</Text>
+                </View>
+                <TouchableOpacity onPress={() => setDraftTasks(prev => prev.filter(x => x.key !== task.key))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <X size={16} color={colors.textTertiary} />
+                </TouchableOpacity>
+              </View>
+            ))}
+            {taskFormOpen ? (
+              <View style={styles.personalEditor}>
+                <TextInput
+                  style={styles.detailInput}
+                  value={taskFormTitle}
+                  onChangeText={setTaskFormTitle}
+                  onSubmitEditing={addDraftTask}
+                  placeholder={t('appointments.add_task_placeholder')}
+                  placeholderTextColor={colors.textTertiary}
+                  autoFocus
+                />
+                <View style={styles.personalDateRow}>
+                  <Text style={styles.followupPlanDelayLabel}>{t('appointments.debrief_followup_days_label')}</Text>
+                  <TextInput
+                    style={styles.followupPlanDelayInput}
+                    value={taskFormDays}
+                    onChangeText={v => setTaskFormDays(v.replace(/\D/g, '').slice(0, 3))}
+                    keyboardType="number-pad"
+                  />
+                  <View style={{ flex: 1 }} />
+                  <TouchableOpacity onPress={() => { setTaskFormOpen(false); setTaskFormTitle('') }} activeOpacity={0.7}>
+                    <Text style={styles.noFollowupHint}>{t('common.cancel')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.closureFreeAddBtn, !taskFormTitle.trim() && { opacity: 0.5 }]} onPress={addDraftTask} disabled={!taskFormTitle.trim()} activeOpacity={0.8}>
+                    <Text style={styles.saleAddBtnText}>{t('appointments.closure_free_product_add')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : outcomeDraft && appointment.client_id ? (
+              <TouchableOpacity style={styles.addFollowupLink} onPress={() => setTaskFormOpen(true)} activeOpacity={0.7}>
+                <Text style={styles.addFollowupLinkText}>📝 {t('appointments.add_task_in_closure')}</Text>
+              </TouchableOpacity>
+            ) : null}
 
             <View style={[styles.noFollowupRow, styles.noFollowupInList]}>
               <TouchableOpacity
@@ -3686,11 +4100,17 @@ export default function AppointmentDetailScreen() {
                   setNoFollowupRequired(next)
                   // Exclusivité mutuelle : cocher « Aucune suite » décoche les cases du plan.
                   if (next) {
+                    noFollowupSnapshotRef.current = { plan: followupPlan, personalPlanned: personalFollowupPlanned }
                     personalFollowupUserTouchedRef.current = true
                     setPersonalFollowupPlanned(false)
                     setFollowupPlan(prev => Object.fromEntries(
                       Object.entries(prev).map(([k, v]) => [k, { ...v, create: false }]),
                     ) as typeof prev)
+                  } else if (noFollowupSnapshotRef.current) {
+                    const snapshot = noFollowupSnapshotRef.current
+                    noFollowupSnapshotRef.current = null
+                    setFollowupPlan(snapshot.plan)
+                    setPersonalFollowupPlanned(snapshot.personalPlanned)
                   }
                 }}
               >
@@ -4283,6 +4703,7 @@ export default function AppointmentDetailScreen() {
         <View style={styles.sectionHeaderLeft}>
           <View style={styles.sectionHeaderIcon}><Text style={styles.sectionHeaderEmoji}>🗒️</Text></View>
           <Text style={styles.sectionHeaderText}>{t('appointments.section_report')}</Text>
+          {appointment.status === 'completed' ? <Text style={styles.editableHint}>· {t('appointments.notes_editable')}</Text> : null}
         </View>
         {notesSaveState !== 'idle' ? (
           <Text style={[
@@ -4557,7 +4978,7 @@ export default function AppointmentDetailScreen() {
       {appointment.tasks.length === 0 ? (
         <View style={styles.emptyTaskBlock}>
           <Text style={styles.emptyTaskText}>{t('appointments.no_tasks_appt')}</Text>
-          <Text style={styles.emptyTaskHint}>{t('appointments.no_tasks_appt_hint')}</Text>
+          {appointment.status === 'completed' ? <Text style={styles.emptyTaskHint}>{t('appointments.no_tasks_appt_hint')}</Text> : null}
         </View>
       ) : (
         appointment.tasks.map(task => (
@@ -4570,9 +4991,14 @@ export default function AppointmentDetailScreen() {
             saving={savingTaskIds.has(task.id)}
             onToggle={() => handleToggleTask(task.id, task.status !== 'done')}
             onRemove={() => handleRemoveTask(task.id)}
+            onEdit={patch => editTask(task.id, patch)}
           />
         ))
       )}
+      {appointment.status !== 'completed' ? (
+        <Text style={styles.emptyTaskHint}>{t('appointments.tasks_from_closure_hint')}</Text>
+      ) : null}
+      {appointment.status === 'completed' ? (
       <View style={styles.addTaskRow}>
         <TextInput
           style={styles.addTaskInput}
@@ -4595,6 +5021,7 @@ export default function AppointmentDetailScreen() {
           }
         </TouchableOpacity>
       </View>
+      ) : null}
       {taskError ? <Text style={styles.taskErrorText}>{taskError}</Text> : null}
     </View>
   )
@@ -4665,29 +5092,53 @@ export default function AppointmentDetailScreen() {
           <Text style={styles.headerBtnSuccessText}>{t('appointments.share_recap_header')}</Text>
         </TouchableOpacity>
       ) : null}
-      {!isCancelled ? (
-        <TouchableOpacity
-          style={styles.headerBtnDanger}
-          onPress={() => setShowCancelConfirm(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.headerBtnDangerText}>{t('appointments.cancel_rdv')}</Text>
-        </TouchableOpacity>
-      ) : null}
-      <TouchableOpacity
-        style={styles.headerBtnDanger}
-        onPress={() => setShowDeleteConfirm(true)}
-        activeOpacity={0.8}
-      >
-        <Text style={styles.headerBtnDangerText}>{t('common.delete')}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity
-        style={styles.headerBtnPrimary}
-        onPress={() => router.push(`/(app)/appointments/new?id=${id}` as any)}
-        activeOpacity={0.8}
-      >
-        <Text style={styles.headerBtnPrimaryText}>{t('common.edit')}</Text>
-      </TouchableOpacity>
+      {appointment.status === 'completed' ? (
+        <>
+          <TouchableOpacity
+            style={styles.headerBtnMore}
+            onPress={e => setHeaderMenuAnchor({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY })}
+            activeOpacity={0.8}
+            accessibilityLabel={t('appointments.more_actions')}
+          >
+            <Text style={styles.headerBtnMoreText}>⋯</Text>
+          </TouchableOpacity>
+          <AnchoredMenu
+            visible={!!headerMenuAnchor}
+            anchor={headerMenuAnchor}
+            onClose={() => setHeaderMenuAnchor(null)}
+            items={[
+              { key: 'edit', label: `✏️ ${t('appointments.edit_rdv_info')}`, onPress: () => { setHeaderMenuAnchor(null); router.push(`/(app)/appointments/new?id=${id}` as any) } },
+              { key: 'delete', label: `🗑️ ${t('common.delete')}`, danger: true, onPress: () => { setHeaderMenuAnchor(null); setShowDeleteConfirm(true) } },
+            ]}
+          />
+        </>
+      ) : (
+        <>
+          {!isCancelled ? (
+            <TouchableOpacity
+              style={styles.headerBtnDanger}
+              onPress={() => setShowCancelConfirm(true)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.headerBtnDangerText}>{t('appointments.cancel_rdv')}</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            style={styles.headerBtnDanger}
+            onPress={() => setShowDeleteConfirm(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.headerBtnDangerText}>{t('common.delete')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerBtnPrimary}
+            onPress={() => router.push(`/(app)/appointments/new?id=${id}` as any)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.headerBtnPrimaryText}>{t('common.edit')}</Text>
+          </TouchableOpacity>
+        </>
+      )}
     </View>
   )
 
@@ -4825,6 +5276,7 @@ export default function AppointmentDetailScreen() {
         <View style={styles.webLayout}>
           <ScrollView style={styles.webMain} contentContainerStyle={styles.scrollContent}>
             {heroSection}
+            {closedBanner}
             {cancelBanner}
             {deleteBanner}
             {errorBanner}
@@ -4839,9 +5291,9 @@ export default function AppointmentDetailScreen() {
           {sidebar}
         </View>
         {debriefModal}
+        {revisionModal}
         {salePickerModal}
         {discussedPickerModal}
-        {revisionModal}
         {recapModal}
       </>
     )
@@ -4866,6 +5318,7 @@ export default function AppointmentDetailScreen() {
       }} />
       <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
         {heroSection}
+        {closedBanner}
         {cancelBanner}
         {deleteBanner}
         {errorBanner}
@@ -4911,9 +5364,9 @@ export default function AppointmentDetailScreen() {
         {finishSection}
       </ScrollView>
       {debriefModal}
+      {revisionModal}
       {salePickerModal}
       {discussedPickerModal}
-      {revisionModal}
       {recapModal}
     </>
   )
@@ -4929,6 +5382,22 @@ function makeStyles(colors: ThemeColors) {
     emptyText:     { fontSize: 15, fontFamily: fonts.body, color: colors.textSecondary, textAlign: 'center' },
 
     // Hero
+    heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+    doneBadge:   { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: colors.success },
+    doneBadgeText: { fontSize: 12, fontFamily: fonts.bold, color: colors.onPrimary },
+    closedBanner: { backgroundColor: colors.card, borderRadius: 16, borderWidth: 1.5, borderColor: colors.success, padding: 16, gap: 10 },
+    closedBannerTitle: { fontSize: 15, fontFamily: fonts.bold, color: colors.success, textTransform: 'uppercase', letterSpacing: 0.3 },
+    closedBannerSentence: { fontSize: 14, fontFamily: fonts.medium, color: colors.text, lineHeight: 20 },
+    closedChips:  { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    closedChip:   { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.text, backgroundColor: colors.bgDim, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, overflow: 'hidden' },
+    closedReviseBtn: { alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.success },
+    closedReviseBtnText: { fontSize: 13, fontFamily: fonts.semibold, color: colors.success },
+    closedNextBlock: { marginTop: 14, gap: 4 },
+    closedGroupTitle: { fontSize: 13, fontFamily: fonts.bold, color: colors.text },
+    closedNextText: { fontSize: 13.5, fontFamily: fonts.medium, color: colors.text },
+    editableHint: { fontSize: 12, fontFamily: fonts.body, color: colors.textTertiary },
+    headerBtnMore: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+    headerBtnMoreText: { fontSize: 16, fontFamily: fonts.bold, color: colors.text, lineHeight: 18 },
     heroCard:    { backgroundColor: colors.card, borderRadius: 18, borderWidth: 1, borderColor: colors.cardBorder, overflow: 'hidden', ...SOFT_CARD_SHADOW },
     heroRow:     { flexDirection: 'row' },
     heroAccent:  { width: 4 },
@@ -4985,11 +5454,22 @@ function makeStyles(colors: ThemeColors) {
     // Status pills
     statusPills:    { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     outcomeGrid:    { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-    answerBlock:    { marginBottom: 12 },
+    answerBlock:    { marginBottom: 12, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
+    answerBlockProduct: { backgroundColor: colors.secondaryLight },
+    answerBlockPartner: { backgroundColor: colors.tertiaryLight },
+    answerDetails:  { marginTop: 10 },
+    taskSourceRow:  { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 },
+    taskSourceChip: { paddingHorizontal: 10, paddingVertical: 4 },
+    planItemExcerpt: { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary, fontStyle: 'italic', marginTop: 2, lineHeight: 17 },
+    channelChipInner: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    personalHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    personalMeta:   { fontSize: 12, fontFamily: fonts.body, color: colors.textSecondary, marginTop: 2 },
+    personalEditor: { gap: 8, marginTop: 6, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border },
+    personalDateRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     precisionBox:   { marginTop: 10, paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.border, gap: 8 },
     precisionLabel: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.textSecondary },
-    answerAxisLabel: { fontSize: 13, fontFamily: fonts.semibold, color: colors.text, marginBottom: 8 },
-    answerCard:     { flexBasis: 120, minHeight: 64 },
+    answerAxisLabel: { fontSize: 12.5, fontFamily: fonts.bold, textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 10 },
+    answerCard:     { flexBasis: 120, minHeight: 56, paddingVertical: 8 },
     suggestedTag:   { fontSize: 10.5, fontFamily: fonts.semibold, color: colors.primary, textTransform: 'uppercase', letterSpacing: 0.3 },
     answerSummary:  { fontSize: 13.5, fontFamily: fonts.medium, color: colors.text, backgroundColor: colors.bgDim, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, marginBottom: 16, overflow: 'hidden' },
     outcomeCard:    { flexGrow: 1, flexBasis: 110, minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 12, paddingHorizontal: 8, borderRadius: 12, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.card },
@@ -4999,6 +5479,12 @@ function makeStyles(colors: ThemeColors) {
     outcomeCardText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.text, textAlign: 'center' },
     saleBoxTitle:   { fontSize: 14, fontFamily: fonts.bold, color: colors.text, marginBottom: 4 },
     saleEmptyText:  { fontSize: 13, fontFamily: fonts.body, color: colors.textSecondary, lineHeight: 18 },
+    draftTaskRow:   { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+    draftTaskIcon:  { fontSize: 15 },
+    taskEditBox:    { gap: 8, paddingVertical: 8 },
+    taskEditActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 14 },
+    closureFreeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+    closureFreeAddBtn: { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primaryLight },
     saleAddRow:     { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
     saleAddBtn:     { flexGrow: 1, flexBasis: 160, alignItems: 'center', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primaryLight },
     saleAddBtnText: { fontSize: 13.5, fontFamily: fonts.semibold, color: colors.primary },
