@@ -28,3 +28,24 @@
 .legal{max-width:760px;margin:0 auto;padding:40px 24px 90px;line-height:1.75;font-size:14.5px}.legal h1{font-size:30px;margin:10px 0 6px}.legal h2{font-size:18px;margin:30px 0 8px}.legal .todo{background:#fff3c4;padding:1px 6px;border-radius:4px;font-weight:600}.legal .back{font-size:13px;font-weight:600;color:var(--blue)}.legal .updated{font-size:12.5px;color:var(--muted)}.legal .draft{background:#fff3c4;border-radius:10px;padding:12px 14px;font-size:13px}
 @media (max-width:900px){.more-grid{grid-template-columns:1fr 1fr}.pricing-grid{grid-template-columns:1fr}}
 @media (max-width:600px){.more-grid{grid-template-columns:1fr}footer{flex-direction:column;align-items:flex-start}}
+
+.founder{display:grid;grid-template-columns:240px 1fr;gap:64px;align-items:center;padding-block:90px 20px}
+.founder-photo{width:240px;height:240px;border-radius:50%;object-fit:cover;box-shadow:0 18px 50px #234cba26;border:6px solid #fff}
+.founder-copy h2{margin-bottom:20px}
+.founder blockquote{margin:0;font-size:18px;line-height:1.65;color:var(--ink);max-width:720px}
+.founder-name{margin:18px 0 0;font-size:14px;color:var(--muted)}
+.founder-name strong{color:var(--ink)}
+.founder-offer{display:flex;align-items:center;gap:18px;max-width:860px;margin:0 0 22px;padding:20px 24px;border-radius:16px;background:linear-gradient(120deg,#ecfeff,#e8efff);border:1px solid #cfe0f5}
+.founder-offer-icon{font-size:28px}
+.founder-offer div{flex:1}
+.founder-offer p{margin:0;font-size:14px;line-height:1.55;color:var(--muted)}
+.founder-offer p strong{color:var(--ink)}
+.founder-offer .founder-offer-title{font-size:12px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--blue);margin-bottom:4px}
+.founder-offer .button{white-space:nowrap}
+@media(max-width:760px){
+.founder{grid-template-columns:1fr;gap:28px;padding-block:56px 10px;text-align:center}
+.founder-photo{width:160px;height:160px;margin-inline:auto}
+.founder blockquote{font-size:16px}
+.founder-offer{flex-direction:column;align-items:flex-start;text-align:left}
+.founder-offer .button{white-space:normal}
+}
