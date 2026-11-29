@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { settingsScreenOptions } from '@/features/settings/SettingsBackButton'
 import { Stack, router, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
 import { SvgXml } from 'react-native-svg'
@@ -77,7 +78,7 @@ export default function PrivacySettingsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: t('settings.support_access_title') }} />
+      <Stack.Screen options={settingsScreenOptions(t('settings.support_access_title'))} />
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
         <Text style={styles.title}>{t('settings.support_access_title')}</Text>
         <Text style={styles.intro}>{t('privacy.intro')}</Text>

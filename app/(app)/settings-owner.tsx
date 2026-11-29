@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { settingsScreenOptions } from '@/features/settings/SettingsBackButton'
 import { Stack } from 'expo-router'
 import { useTranslation } from 'react-i18next'
 import {
@@ -40,7 +41,7 @@ export default function OwnerSettingsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: t('owner.title') }} />
+      <Stack.Screen options={settingsScreenOptions(t('owner.title'))} />
       <MfaGate><OwnerConsole /></MfaGate>
     </>
   )
