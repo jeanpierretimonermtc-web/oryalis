@@ -64,6 +64,17 @@ export function useClientBrandMap() {
     return new Set([...linkedClientIds].filter(id => !mine.has(id)))
   }, [links, linkedClientIds])
 
+  // Partenaire(s) qui parrainent un client de l'équipe, marque par marque (ids de contacts).
+  const sponsorIdsByClient = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const l of links) {
+      if (!l.sponsor_client_id || isBrandPartnerRole(l.network_role)) continue
+      const ids = map.get(l.client_id) ?? []
+      if (!ids.includes(l.sponsor_client_id)) map.set(l.client_id, [...ids, l.sponsor_client_id])
+    }
+    return map
+  }, [links])
+
   // BRAND-ROLES-1 — rôles réseau par marque (partenaire / leader) de chaque contact.
   const brandRolesByClient = useMemo(() => {
     const brandById = new Map<string, Brand>(brands.map(b => [b.id, b]))
@@ -77,5 +88,5 @@ export function useClientBrandMap() {
   }, [brands, links])
 
   const refresh = useCallback(() => { refreshBrands(); fetch() }, [refreshBrands, fetch])
-  return { brands, byClient, linkedClientIds, teamClientIds, brandRolesByClient, refresh }
+  return { brands, byClient, linkedClientIds, teamClientIds, sponsorIdsByClient, brandRolesByClient, refresh }
 }

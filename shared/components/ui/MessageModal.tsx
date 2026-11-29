@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from 'react'
+import { ChannelLabel } from './ChannelIcon'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -73,7 +74,8 @@ interface Props {
   //    autre message" ;
   //  - preferredChannel : canal mis en avant comme action principale (les autres restent en
   //    boutons secondaires) ;
-  //  - doneAction : bouton proposé après un partage (ex. "Marquer l'étape comme faite").
+  //  - doneAction : après un partage, la fenêtre demande « Le message est parti ? » ; onPress est
+  //    exécuté sur « Oui ». `label` n'est plus affiché (gardé pour décrire l'action côté appelant).
   lockTemplate?: boolean
   preferredChannel?: ExternalShareChannel
   doneAction?: { label: string; onPress: () => void }
@@ -377,7 +379,23 @@ export function MessageModal({ visible, onClose, client, advisorName, lastProduc
               {/* MSG-UI-1 — une seule action principale (canal préféré, sinon le premier
                   disponible) ; les autres canaux et "Copier" en boutons secondaires. Chaque canal
                   n'apparaît que si sa donnée de contact existe (règles RÉCAP-4 inchangées). */}
-              {(() => {
+              {/* Après WhatsApp / e-mail / SMS / Copier : Oryalis ne voit pas l'envoi, on pose la question. */}
+              {doneAction && shared ? (
+                <View style={styles.sentQuestion}>
+                  <Text style={styles.sentQuestionTitle}>{t('messages.sent_question')}</Text>
+                  <Text style={styles.sentQuestionHint}>{t('messages.sent_hint')}</Text>
+                  <View style={[styles.sentQuestionButtons, isWide && styles.sentQuestionButtonsWide]}>
+                    <TouchableOpacity style={[styles.actionBtn, isWide && styles.actionBtnWide, { backgroundColor: colors.success }]} onPress={() => { doneAction.onPress(); handleClose() }} activeOpacity={0.85}>
+                      <Text style={styles.actionBtnText}>✓ {t('messages.sent_yes')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.secondaryBtn, isWide && styles.actionBtnWide]} onPress={() => setShared(false)} activeOpacity={0.8}>
+                      <Text style={styles.secondaryBtnText}>{t('messages.sent_no')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : null}
+
+              {doneAction && shared ? null : (() => {
                 const available: ExternalShareChannel[] = []
                 if (client?.phone) available.push('whatsapp')
                 if (enableEmail && client?.email) available.push('email')
@@ -385,6 +403,7 @@ export function MessageModal({ visible, onClose, client, advisorName, lastProduc
                 const primary = preferredChannel && available.includes(preferredChannel) ? preferredChannel : available[0]
                 const label = (ch: ExternalShareChannel) =>
                   ch === 'whatsapp' ? t('messages.open_whatsapp') : ch === 'email' ? t('messages.open_email') : t('messages.open_sms')
+                const labelText = (ch: ExternalShareChannel) => (ch === 'whatsapp' ? label(ch).replace(/^\S+\s/, '') : label(ch))
                 const handler = (ch: ExternalShareChannel) => (ch === 'whatsapp' ? handleWhatsApp : ch === 'email' ? handleEmail : handleSMS)
                 return (
                   <View style={[styles.actionsWrap, isWide && styles.actionsWrapWide]}>
@@ -394,12 +413,12 @@ export function MessageModal({ visible, onClose, client, advisorName, lastProduc
                         onPress={handler(primary)}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.actionBtnText}>{label(primary)}</Text>
+                        <ChannelLabel channel={primary} emoji={null} style={styles.actionBtnText} size={16} center>{labelText(primary)}</ChannelLabel>
                       </TouchableOpacity>
                     ) : null}
                     {available.filter(ch => ch !== primary).map(ch => (
                       <TouchableOpacity key={ch} style={[styles.secondaryBtn, isWide && styles.actionBtnWide]} onPress={handler(ch)} activeOpacity={0.8}>
-                        <Text style={styles.secondaryBtnText}>{label(ch)}</Text>
+                        <ChannelLabel channel={ch} emoji={null} style={styles.secondaryBtnText} size={16} center>{labelText(ch)}</ChannelLabel>
                       </TouchableOpacity>
                     ))}
                     <TouchableOpacity style={[styles.secondaryBtn, isWide && styles.actionBtnWide]} onPress={handleCopy} activeOpacity={0.8}>
@@ -426,13 +445,6 @@ export function MessageModal({ visible, onClose, client, advisorName, lastProduc
                   </View>
                 ) : null
               )}
-
-              {/* MSG-UI-1 — après un partage : clôture proposée par l'appelant. */}
-              {doneAction && shared ? (
-                <TouchableOpacity style={styles.doneBtn} onPress={() => { doneAction.onPress(); handleClose() }} activeOpacity={0.85}>
-                  <Text style={styles.doneBtnText}>✓ {doneAction.label}</Text>
-                </TouchableOpacity>
-              ) : null}
 
               {!lockTemplate ? (
                 <TouchableOpacity style={styles.backBtn} onPress={() => setSelected(null)} activeOpacity={0.7}>
@@ -512,15 +524,18 @@ function makeStyles(colors: ThemeColors) {
     backgroundColor: colors.bg, padding: 10,
   },
 
-  actionBtn:     { borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginBottom: 10 },
+  actionBtn:     { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 12, alignItems: 'center', marginBottom: 10 },
   actionsWrap: { marginBottom: 4 },
   nightWarning: { fontSize: 13, lineHeight: 18, fontFamily: fonts.medium, color: colors.text, backgroundColor: colors.warningLight, borderWidth: 1, borderColor: colors.warning, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 10 },
   actionsWrapWide: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   actionBtnWide: { flexGrow: 1, flexBasis: 150, marginBottom: 0, paddingVertical: 12 },
-  secondaryBtn: { borderRadius: 12, paddingVertical: 13, alignItems: 'center', marginBottom: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  secondaryBtn: { borderRadius: 12, paddingVertical: 13, paddingHorizontal: 12, alignItems: 'center', marginBottom: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
   secondaryBtnText: { fontSize: 15, fontFamily: fonts.semibold, color: colors.text },
-  doneBtn: { marginTop: 12, borderRadius: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: colors.successLight, borderWidth: 1, borderColor: colors.success },
-  doneBtnText: { fontSize: 14, fontFamily: fonts.semibold, color: colors.success },
+  sentQuestion: { marginTop: 4, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: colors.success, backgroundColor: colors.successLight, gap: 4 },
+  sentQuestionTitle: { fontSize: 16, fontFamily: fonts.bold, color: colors.text },
+  sentQuestionHint: { fontSize: 12.5, lineHeight: 17, fontFamily: fonts.body, color: colors.textSecondary, marginBottom: 8 },
+  sentQuestionButtons: { gap: 0 },
+  sentQuestionButtonsWide: { flexDirection: 'row', gap: 10 },
   actionBtnText: { fontSize: 15, fontFamily: fonts.semibold, color: '#fff' },
 
   updateMessageBtn: {

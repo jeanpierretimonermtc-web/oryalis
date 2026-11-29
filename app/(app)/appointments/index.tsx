@@ -1,4 +1,5 @@
 import type { ViewStyle } from 'react-native'
+import { ChannelIcon } from '@/shared/components/ui/ChannelIcon'
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import {
   View, Text, ScrollView, TouchableOpacity, Pressable,
@@ -329,7 +330,7 @@ function AppointmentQuickPreview({
 
       {mode ? (
         <View style={styles.qpLine}>
-          <Text style={styles.qpIcon}>{MEETING_MODE_ICON[mode]}</Text>
+          <ChannelIcon channel={mode} emoji={MEETING_MODE_ICON[mode]} style={styles.qpIcon} size={16} />
           <Text style={styles.qpLineText} numberOfLines={3}>
             {t(`appointments.meeting_mode_${mode}`)}
             {modeDetail ? <Text style={styles.qpLineSub}>{'\n'}{modeDetail}</Text> : null}

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, Modal } from 'react-native'
+import type { StyleProp, TextStyle } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { MessageModal } from '@/shared/components/ui/MessageModal'
 import type { ExternalShareChannel } from '@/shared/components/ui/MessageModal'
 import { Button } from '@/shared/components/ui/Button'
+import { LineIcon } from '@/shared/components/ui/LineIcon'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import type { ThemeColors } from '@/shared/theme/colors'
 import { fonts } from '@/shared/theme/fonts'
@@ -38,6 +40,31 @@ export function followupActionLabel(followup: Followup, t: TFunction): string {
   return `${ACTION_ICONS.whatsapp} ${t('followups.send_message')}`
 }
 
+// Libellé du bouton d'action : le vrai logo WhatsApp à la place de l'émoji pour une relance WhatsApp.
+export function FollowupActionText({ followup, style, numberOfLines }: {
+  followup: Followup
+  style?: StyleProp<TextStyle>
+  numberOfLines?: number
+}) {
+  const { t } = useTranslation()
+  const { colors } = useTheme()
+  const label = followupActionLabel(followup, t)
+  if (followupActionKind(followup) !== 'message' || followup.action_type !== 'whatsapp') {
+    return <Text style={style} numberOfLines={numberOfLines}>{label}</Text>
+  }
+  return (
+    <View style={labelStyles.row}>
+      <LineIcon name="whatsapp" size={15} color={colors.text} />
+      <Text style={[style, labelStyles.text]} numberOfLines={numberOfLines}>{label.replace(/^\S+\s/, '')}</Text>
+    </View>
+  )
+}
+
+const labelStyles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flexShrink: 1 },
+  text: { flexShrink: 1 },
+})
+
 function localToday(): string {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -70,7 +97,7 @@ export function FollowupActionRow({ followup, name, onPress, onDone, onMore }: {
       {awaiting ? <Text style={styles.awaitingText}>{awaiting}</Text> : <View style={styles.spacer} />}
       {kind ? (
         <TouchableOpacity style={styles.actionBtn} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
-          <Text style={styles.actionBtnText}>{followupActionLabel(followup, t)}</Text>
+          <FollowupActionText followup={followup} style={styles.actionBtnText} />
         </TouchableOpacity>
       ) : null}
       {onDone && !followup.done ? (

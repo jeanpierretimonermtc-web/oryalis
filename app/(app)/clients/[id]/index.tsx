@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
+import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Linking, Platform, useWindowDimensions, Modal, TextInput } from 'react-native'
 import { router, Stack, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -16,7 +17,9 @@ import { useNotes } from '@/features/notes/useNotes'
 import { createNote, deleteNote } from '@/features/notes/noteService'
 import { useClientFollowups } from '@/features/followups/useFollowups'
 import { FollowupCompletionModal } from '@/features/followups/FollowupCompletionModal'
-import { FollowupActionFlow, awaitingReplyLabel, followupActionKind, followupActionLabel } from '@/features/followups/FollowupActionFlow'
+import { FollowupActionFlow, FollowupActionText, awaitingReplyLabel, followupActionKind, followupActionLabel } from '@/features/followups/FollowupActionFlow'
+import { ReorderProposalFlow } from '@/features/orders/ReorderProposalFlow'
+import type { ReorderProduct } from '@/features/orders/reorderProposal'
 import { useCareJourney } from '@/features/care/useCareJourney'
 import { CareJourneyCard } from '@/features/care/CareJourneyCard'
 import { CareStepSheet } from '@/features/care/CareStepSheet'
@@ -472,6 +475,7 @@ export default function ClientDetailScreen() {
   // second chemin de clôture direct pour cette action.
   const [completingFollowup, setCompletingFollowup] = useState<Followup | null>(null)
   const [actingFollowup, setActingFollowup] = useState<Followup | null>(null)
+  const [reorderProducts, setReorderProducts] = useState<ReorderProduct[] | null>(null)
   const [sheetFollowupId, setSheetFollowupId] = useState<string | null>(null)
   const [suiviTaskFormOpen, setSuiviTaskFormOpen] = useState(false)
   const [suiviTaskTitle, setSuiviTaskTitle] = useState('')
@@ -1292,7 +1296,7 @@ export default function ClientDetailScreen() {
     sub: string
     channel: NextActionType | null
     isNext: boolean
-    action: { label: string; onPress: () => void } | null
+    action: { label: string; onPress: () => void; followup?: Followup } | null
     onOpen: () => void
   }
   const suiviToday = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
@@ -1309,7 +1313,7 @@ export default function ClientDetailScreen() {
       sub: f.awaiting_reply_since ? awaitingReplyLabel(f, contactFirstName, t) ?? '' : isCare ? (careJourney?.label ?? t('care.eyebrow')) : t('clients.suivi_kind_followup'),
       channel: f.action_type,
       isNext: isCurrentNextAction('followup', f.id),
-      action: kind ? { label: followupActionLabel(f, t), onPress: () => setActingFollowup(f) } : null,
+      action: kind ? { label: followupActionLabel(f, t), onPress: () => setActingFollowup(f), followup: f } : null,
       onOpen: () => setSheetFollowupId(f.id),
     })
   }
@@ -1403,7 +1407,9 @@ export default function ClientDetailScreen() {
                   {e.isNext ? <Text style={styles.suiviNextTag}>{t('clients.suivi_next_tag')}</Text> : null}
                   {e.action ? (
                     <TouchableOpacity style={[styles.suiviEntryBtn, bucket === 'overdue' && { backgroundColor: colors.danger }]} onPress={e.action.onPress} activeOpacity={0.85}>
-                      <Text style={styles.suiviEntryBtnText} numberOfLines={1}>{e.action.label}</Text>
+                      {e.action.followup
+                        ? <FollowupActionText followup={e.action.followup} style={styles.suiviEntryBtnText} numberOfLines={1} />
+                        : <Text style={styles.suiviEntryBtnText} numberOfLines={1}>{e.action.label}</Text>}
                     </TouchableOpacity>
                   ) : <Text style={styles.suiviEntryChevron}>›</Text>}
                 </TouchableOpacity>
@@ -1770,9 +1776,9 @@ export default function ClientDetailScreen() {
                         })}
                         activeOpacity={0.85}
                       >
-                        <Text style={styles.nextActionBtnPrimaryText}>
-                          {MEETING_MODE_ICON[nextActionAppt.meeting_mode!]} {t(`appointments.meeting_action_${nextActionAppt.meeting_mode}`)}
-                        </Text>
+                        <ChannelLabel channel={nextActionAppt.meeting_mode} emoji={MEETING_MODE_ICON[nextActionAppt.meeting_mode!]} style={styles.nextActionBtnPrimaryText} center>
+                          {t(`appointments.meeting_action_${nextActionAppt.meeting_mode}`)}
+                        </ChannelLabel>
                       </TouchableOpacity>
                     ) : (
                       <TouchableOpacity
@@ -1835,7 +1841,7 @@ export default function ClientDetailScreen() {
                       onPress={() => setActingFollowup(nextActionFollowup)}
                       activeOpacity={0.85}
                     >
-                      <Text style={styles.nextActionBtnPrimaryText}>{followupActionLabel(nextActionFollowup, t)}</Text>
+                      <FollowupActionText followup={nextActionFollowup} style={styles.nextActionBtnPrimaryText} />
                     </TouchableOpacity>
                   </View>
                 ) : null}
@@ -2195,6 +2201,7 @@ export default function ClientDetailScreen() {
                 isDesktop={isDesktopWeb}
                 onEditExpectations={() => { setActiveTab('profil'); setExpectationsEditing(true) }}
                 onAddOrder={() => router.push(`/(app)/clients/${id}/orders` as any)}
+                onProposeReorder={setReorderProducts}
                 onPlanAppointment={() => router.push(`/(app)/appointments/new?clientId=${id}&returnTo=${encodeURIComponent(`/(app)/clients/${id}`)}` as any)}
                 onAddNote={() => setActiveTab('chrono')}
                 onOpenHistory={() => setActiveTab('chrono')}
@@ -2908,6 +2915,16 @@ export default function ClientDetailScreen() {
           onSaved={() => { setActingFollowup(null); refresh(); refreshFollowups(); refreshCare() }}
         />
       )}
+      {reorderProducts && client ? (
+        <ReorderProposalFlow
+          client={client}
+          products={reorderProducts}
+          userId={session?.user.id ?? ''}
+          advisorName={session?.user?.user_metadata?.full_name ?? session?.user?.email ?? ''}
+          onClose={() => setReorderProducts(null)}
+          onSaved={() => { setReorderProducts(null); refresh(); refreshInteractions() }}
+        />
+      ) : null}
     </>
   )
 }

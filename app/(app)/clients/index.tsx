@@ -43,7 +43,7 @@ type Segment = 'all' | 'prospect' | 'customer' | 'partner' | 'team_clients'
 const SEGMENTS: Segment[] = ['all', 'prospect', 'customer', 'partner', 'team_clients']
 const PARTNER_ROLES: ContactRole[] = ['distributor', 'leader', 'team_member']
 const SEGMENT_LABEL_KEY: Record<Segment, string> = {
-  all: 'clients.filter_all', prospect: 'clients.segment_prospects',
+  all: 'clients.segment_mine', prospect: 'clients.segment_prospects',
   customer: 'clients.segment_customers', partner: 'clients.segment_partners',
   team_clients: 'clients.segment_team_clients',
 }
@@ -369,7 +369,7 @@ function NextActionRow({
 }
 
 function ClientCard({
-  client, actionOverride, otherActions = [], isActionsExpanded = false, onToggleActionsExpanded, onMenuPress, duplicateReasons, brands = [], brandRoles,
+  client, actionOverride, otherActions = [], isActionsExpanded = false, onToggleActionsExpanded, onMenuPress, duplicateReasons, brands = [], brandRoles, partnerOf,
 }: {
   client: ClientListItem
   actionOverride?: ActionOverride
@@ -381,6 +381,8 @@ function ClientCard({
   // BRANDS-1 — marques du contact (pastilles).
   brands?: Brand[]
   brandRoles?: BrandRoleEntry[]
+  // Client d'un de mes partenaires : prénom(s) du ou des partenaires.
+  partnerOf?: string
 }) {
   const { t } = useTranslation()
   const { colors } = useTheme()
@@ -405,6 +407,7 @@ function ClientCard({
                   fiche contact (clients/[id]/index.tsx) où le même correctif a été appliqué. */}
               <RolePills client={client} brandRoles={brandRoles} linked={brands.length > 0} />
             </View>
+            {partnerOf ? <Text style={styles.partnerOf} numberOfLines={1}>🤝 {t('clients.partner_customer_of', { name: partnerOf })}</Text> : null}
             {/* Distincte des pills de rôle ci-dessus (même libellé possible pour customer/
                 distributor — voir getPipelineStageLabel) : un libellé de contexte + un texte
                 simple, sans fond coloré, pour ne jamais se confondre visuellement avec un
@@ -483,10 +486,11 @@ function ClientCard({
 
 // CONTACTS-COMPACT-1 — affichage "liste" : une ligne par contact (nom, rôles, marques, prochaine
 // action), pour voir beaucoup plus de contacts à l'écran. Toute la ligne ouvre la fiche.
-function ClientRow({ client, brands = [], brandRoles, onMenuPress }: {
+function ClientRow({ client, brands = [], brandRoles, partnerOf, onMenuPress }: {
   client: ClientListItem
   brands?: Brand[]
   brandRoles?: BrandRoleEntry[]
+  partnerOf?: string
   onMenuPress: (c: ClientListItem, pos: { x: number; y: number }) => void
 }) {
   const { t } = useTranslation()
@@ -525,6 +529,7 @@ function ClientRow({ client, brands = [], brandRoles, onMenuPress }: {
             {client.is_vip ? <VipTag /> : null}
             <RolePills client={client} brandRoles={brandRoles} linked={brands.length > 0} />
           </View>
+          {partnerOf ? <Text style={styles.partnerOf} numberOfLines={1}>🤝 {t('clients.partner_customer_of', { name: partnerOf })}</Text> : null}
         </View>
         <View style={styles.rowActionCol}>
           {summary && actionTone ? (
@@ -585,7 +590,7 @@ export default function ClientsScreen() {
     setViewMode(mode)
     AsyncStorage.setItem(VIEW_MODE_KEY, mode).catch(() => {})
   }
-  const { brands: myBrands, byClient: brandsByClient, linkedClientIds, teamClientIds, brandRolesByClient, refresh: refreshBrandMap } = useClientBrandMap()
+  const { brands: myBrands, byClient: brandsByClient, linkedClientIds, teamClientIds, sponsorIdsByClient, brandRolesByClient, refresh: refreshBrandMap } = useClientBrandMap()
   const teamInfo = useMemo(() => ({ linkedClientIds, teamClientIds }), [linkedClientIds, teamClientIds])
   const [actionFilter, setActionFilter] = useState<ActionFilter>('all')
   // ACTION-3.3 — pas de persistance (§13) : simples useState, valeurs par défaut à chaque
@@ -716,6 +721,20 @@ export default function ClientsScreen() {
   )
 
   // Compteurs par segment (total + contacts en retard), calculés sur la même base que la liste.
+  // Clients de mes partenaires : prénom du partenaire qui les suit (par marque, sinon parrain).
+  const partnerOfByClient = useMemo(() => {
+    const byId = new Map(clients.map(c => [c.id, c]))
+    const map = new Map<string, string>()
+    for (const c of clients) {
+      if (!isTeamClient(c, teamInfo)) continue
+      const ids = sponsorIdsByClient.get(c.id) ?? (c.sponsor_id ? [c.sponsor_id] : [])
+      const names = ids.map(id => byId.get(id)).filter((p): p is ClientListItem => !!p).map(p => p.full_name)
+      if (names.length > 0) map.set(c.id, names.join(', '))
+    }
+    return map
+  }, [clients, teamInfo, sponsorIdsByClient])
+  const partnerCustomersCount = useMemo(() => clients.filter(c => isTeamClient(c, teamInfo)).length, [clients, teamInfo])
+
   const segmentCounts = useMemo(() => {
     const counts = {} as Record<Segment, { total: number; overdue: number }>
     for (const s of SEGMENTS) {
@@ -909,7 +928,8 @@ export default function ClientsScreen() {
             <Text style={[styles.pageTitle, !isWide && styles.pageTitleMobile]}>{t('clients.title')}</Text>
             {clients.length > 0 && (
               <Text style={styles.pageSub}>
-                {t('clients.header_count', { count: clients.length })}
+                {t('clients.header_count', { count: clients.length - partnerCustomersCount })}
+                {partnerCustomersCount > 0 ? ` · ${t('clients.header_partner_customers', { count: partnerCustomersCount })}` : ''}
                 {segmentCounts.all.overdue > 0 ? ` · ${t('clients.segment_overdue', { count: segmentCounts.all.overdue })}` : ''}
               </Text>
             )}
@@ -1187,7 +1207,7 @@ export default function ClientsScreen() {
               extraData={[statusLabels, actionFilter, sourceFilter, expandedActionClientIds, extraFilter, viewMode, brandsByClient]}
               renderItem={({ item }) => {
                 if (viewMode === 'list') {
-                  return <ClientRow client={item} brands={brandsByClient.get(item.id)} brandRoles={brandRolesByClient.get(item.id)} onMenuPress={(c, pos) => { setMenuClient(c); setMenuPos(pos) }} />
+                  return <ClientRow client={item} brands={brandsByClient.get(item.id)} brandRoles={brandRolesByClient.get(item.id)} partnerOf={partnerOfByClient.get(item.id)} onMenuPress={(c, pos) => { setMenuClient(c); setMenuPos(pos) }} />
                 }
                 let actionOverride: ActionOverride = null
                 // CONTACTS-3.6 — ressources restantes (hors action principale), uniquement pour
@@ -1214,6 +1234,7 @@ export default function ClientsScreen() {
                       duplicateReasons={extraFilter === 'duplicates' ? duplicateInfo.get(item.id)?.reasons : undefined}
                       brands={brandsByClient.get(item.id)}
                       brandRoles={brandRolesByClient.get(item.id)}
+                      partnerOf={partnerOfByClient.get(item.id)}
                     />
                   </View>
                 )
@@ -1386,6 +1407,7 @@ function makeStyles(colors: ThemeColors) {
   rowAvatarImg: { width: 32, height: 32, borderRadius: 16 },
   rowAvatarText: { fontSize: 12, fontFamily: fonts.bold },
   rowIdentity: { flex: 1, minWidth: 180 },
+  partnerOf: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.textSecondary, marginTop: 3 },
   rowNameLine: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   rowName: { fontSize: 14, fontFamily: fonts.semibold, color: colors.text, maxWidth: 220 },
   rowActionCol: { width: 200, alignItems: 'flex-end' },

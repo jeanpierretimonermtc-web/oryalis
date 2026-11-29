@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ScrollView, ActivityIndicator, useWindowDimensions } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { TextArea } from '@/shared/components/ui/TextArea'
@@ -161,7 +162,7 @@ export function CareStepSheet({ step, position, total, onClose, onChanged, onSen
               <Text style={styles.closeText}>✕</Text>
             </TouchableOpacity>
           </View>
-          <Text style={styles.title}>{isDone ? '✅' : isSkipped ? '⛔' : CARE_CHANNEL_ICON[channel]} {step.title}</Text>
+          <ChannelLabel channel={isDone || isSkipped ? null : channel} emoji={isDone ? '✅' : isSkipped ? '⛔' : CARE_CHANNEL_ICON[channel]} style={styles.title} size={18}>{step.title}</ChannelLabel>
           <Text style={styles.status}>{statusLine}</Text>
 
           <ScrollView style={{ maxHeight: screenH * 0.62 }} contentContainerStyle={{ gap: 14 }} showsVerticalScrollIndicator={false}>

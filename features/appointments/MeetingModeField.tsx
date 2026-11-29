@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '@/shared/theme/ThemeProvider'
@@ -83,9 +84,9 @@ export function MeetingModeField(props: Props) {
               activeOpacity={0.75}
               accessibilityState={{ selected: active }}
             >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {MEETING_MODE_ICON[m]} {t(`appointments.meeting_mode_${m}`)}
-              </Text>
+              <ChannelLabel channel={m} emoji={MEETING_MODE_ICON[m]} style={[styles.chipText, active && styles.chipTextActive]}>
+                {t(`appointments.meeting_mode_${m}`)}
+              </ChannelLabel>
             </TouchableOpacity>
           )
         })}

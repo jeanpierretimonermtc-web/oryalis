@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { Modal, View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '@/shared/theme/ThemeProvider'
@@ -355,9 +356,9 @@ export function CareJourneyStartModal({ visible, onClose, client, userId, adviso
                   onPress={() => updateStep(step.uid, { channel: ch })}
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.channelChipText, step.channel === ch && styles.channelChipTextOn]}>
-                    {CARE_CHANNEL_ICON[ch]} {t(`next_action_types.${ch}`)}
-                  </Text>
+                  <ChannelLabel channel={ch} emoji={CARE_CHANNEL_ICON[ch]} style={[styles.channelChipText, step.channel === ch && styles.channelChipTextOn]}>
+                    {t(`next_action_types.${ch}`)}
+                  </ChannelLabel>
                 </TouchableOpacity>
               ))}
             </View>

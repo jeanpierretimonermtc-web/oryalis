@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import {
   View, Text, ScrollView, TouchableOpacity, TextInput,
   StyleSheet, ActivityIndicator, Platform, Modal, useWindowDimensions, Switch, Linking,
@@ -2478,9 +2479,9 @@ export default function AppointmentDetailScreen() {
             const actionUrl = meetingActionUrl(mode, { location: appointment.location, meetingUrl: appointment.meeting_url, phone: clientInfo?.phone })
             return (
               <View style={styles.meetingRow}>
-                <Text style={styles.meetingText} numberOfLines={2}>
-                  {MEETING_MODE_ICON[mode]} {t(`appointments.meeting_mode_${mode}`)}{detail ? ` · ${detail}` : ''}
-                </Text>
+                <ChannelLabel channel={mode} emoji={MEETING_MODE_ICON[mode]} style={styles.meetingText} numberOfLines={2} containerStyle={{ flex: 1 }}>
+                  {t(`appointments.meeting_mode_${mode}`)}{detail ? ` · ${detail}` : ''}
+                </ChannelLabel>
                 {actionUrl ? (
                   <TouchableOpacity style={styles.meetingActionBtn} onPress={() => Linking.openURL(actionUrl).catch(e => console.error('[meeting.open]', e))} activeOpacity={0.8}>
                     <Text style={styles.meetingActionText}>{t(`appointments.meeting_action_${mode}`)}</Text>
@@ -3036,11 +3037,11 @@ export default function AppointmentDetailScreen() {
             <Text style={styles.followupPlanLabel} numberOfLines={1}>
               {personalFollowupTitle.trim() || t('appointments.outcome_followup_after_appt_toggle')}
             </Text>
-            <Text style={styles.personalMeta} numberOfLines={1}>
-              {FOLLOWUP_TYPE_ICON[personalFollowupType] ?? '🔔'} {t(`next_action_types.${personalFollowupType}` as any)}
+            <ChannelLabel channel={personalFollowupType} emoji={FOLLOWUP_TYPE_ICON[personalFollowupType] ?? '🔔'} style={styles.personalMeta} numberOfLines={1} size={12}>
+              {t(`next_action_types.${personalFollowupType}` as any)}
               {' · '}{delayLabel(parseInt(personalFollowupDelayDays, 10), t)}
               {personalFollowupDate ? ` · ${formatDate(`${personalFollowupDate}T12:00:00`, locale, { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
-            </Text>
+            </ChannelLabel>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setPersonalEditorOpen(v => !v)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} activeOpacity={0.7}>
             <Text style={styles.recapEditLink}>{personalEditorOpen ? `✓ ${t('appointments.recap_edit_done')}` : `✏️ ${t('appointments.recap_edit')}`}</Text>

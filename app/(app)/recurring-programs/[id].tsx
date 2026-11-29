@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
+import { formatMoney } from '@/shared/lib/moneyFormat'
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, TextInput } from 'react-native'
 import { router, Stack, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -15,7 +16,9 @@ import { getLrpFrequencyLabel, programToEditValue, buildProgramEditPatch, format
 import type { LrpProgramValue } from '@/features/clients/lrpProgramService'
 import { LrpProgramFields } from '@/features/clients/LrpProgramFields'
 import { getOrdersByRecurringProgram, getOrderById, updateOrder } from '@/features/orders/orderService'
-import { processAutoRenewals, revertAutoRenewal } from '@/features/clients/autoRenewalService'
+import { processAutoRenewals, revertAutoRenewal, restoreSkippedOccurrence } from '@/features/clients/autoRenewalService'
+import { SkipReasonFields, skipReasonText } from '@/features/clients/SkipReasonFields'
+import type { SkipReason } from '@/features/clients/SkipReasonFields'
 import { useBrands } from '@/features/brands/useBrands'
 import { BrandPill } from '@/features/brands/BrandPill'
 import { programTitleForBrand } from '@/features/brands/programNaming'
@@ -90,6 +93,12 @@ export default function RecurringProgramScreen() {
   const [renewalError, setRenewalError] = useState('')
   const [revertConfirmId, setRevertConfirmId] = useState<string | null>(null)
   const [revertingId, setRevertingId] = useState<string | null>(null)
+  // « Sans commande » : formulaire de raison ouvert sur une échéance à confirmer.
+  const [skipFormId, setSkipFormId] = useState<string | null>(null)
+  const [skipReason, setSkipReason] = useState<SkipReason | null>(null)
+  const [skipDetail, setSkipDetail] = useState('')
+  const [restoringId, setRestoringId] = useState<string | null>(null)
+  function resetSkipReason() { setSkipReason(null); setSkipDetail('') }
   // PROGRAM-BRAND-1 — marque du programme, % de fidélité et notes propres au programme.
   const { brands } = useBrands()
   const [loyaltyDraft, setLoyaltyDraft] = useState('')
@@ -304,8 +313,9 @@ export default function RecurringProgramScreen() {
   async function handleRevertAutoRenewal(occurrence: RecurringProgramOccurrence) {
     setRevertingId(occurrence.id)
     try {
-      await revertAutoRenewal(occurrence)
+      await revertAutoRenewal(occurrence, skipReasonText(t, skipReason, skipDetail))
       setRevertConfirmId(null)
+      resetSkipReason()
       await load()
     } catch (e) {
       console.error('[program.revertAutoRenewal]', e)
@@ -338,10 +348,27 @@ export default function RecurringProgramScreen() {
     if (!program) return
     setResolvingOccurrenceId(occurrence.id)
     try {
-      await skipOccurrence(occurrence, program)
+      await skipOccurrence(occurrence, program, skipReasonText(t, skipReason, skipDetail))
+      setSkipFormId(null)
+      resetSkipReason()
       await load()
     } finally {
       setResolvingOccurrenceId(null)
+    }
+  }
+
+  // Clic par erreur sur « Sans commande » : l'échéance redevient confirmée.
+  async function handleRestoreOccurrence(occurrence: RecurringProgramOccurrence) {
+    if (!program) return
+    setRestoringId(occurrence.id)
+    try {
+      await restoreSkippedOccurrence(occurrence, program)
+      await load()
+    } catch (e) {
+      console.error('[program.restoreOccurrence]', e)
+      setRenewalError(t('recurring_program.renewal_error'))
+    } finally {
+      setRestoringId(null)
     }
   }
 
@@ -925,11 +952,37 @@ export default function RecurringProgramScreen() {
                             ? <ActivityIndicator size="small" color={colors.text} />
                             : <Text style={styles.actionBtnText}>{t('recurring_program.action_confirm_occurrence')}</Text>}
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.actionBtnDanger} onPress={() => handleSkipOccurrence(occurrence)} disabled={isResolving} activeOpacity={0.75}>
+                        <TouchableOpacity style={styles.actionBtnDanger} onPress={() => { resetSkipReason(); setSkipFormId(occurrence.id) }} disabled={isResolving} activeOpacity={0.75}>
                           <Text style={styles.actionBtnDangerText}>{t('recurring_program.action_skip_occurrence')}</Text>
                         </TouchableOpacity>
                       </View>
+                      {skipFormId === occurrence.id ? (
+                        <View style={styles.confirmRow}>
+                          <SkipReasonFields reason={skipReason} detail={skipDetail} onReasonChange={setSkipReason} onDetailChange={setSkipDetail} />
+                          <View style={styles.confirmActions}>
+                            <TouchableOpacity onPress={() => { setSkipFormId(null); resetSkipReason() }} disabled={isResolving}>
+                              <Text style={styles.confirmCancelText}>{t('common.cancel')}</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={() => handleSkipOccurrence(occurrence)} disabled={isResolving}>
+                              {isResolving
+                                ? <ActivityIndicator size="small" color={colors.primary} />
+                                : <Text style={styles.confirmConfirmText}>{t('recurring_program.skip_confirm')}</Text>}
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      ) : null}
                     </>
+                  ) : null}
+
+                  {displayStatus === 'skipped' ? (
+                    <View style={{ gap: 6 }}>
+                      {occurrence.notes ? <Text style={styles.occurrenceHint}>💬 {t('recurring_program.skip_reason_label', { reason: occurrence.notes })}</Text> : null}
+                      <TouchableOpacity onPress={() => handleRestoreOccurrence(occurrence)} disabled={restoringId === occurrence.id} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        {restoringId === occurrence.id
+                          ? <ActivityIndicator size="small" color={colors.primary} style={{ alignSelf: 'flex-start' }} />
+                          : <Text style={styles.revertLink}>{t(occurrence.auto_confirmed ? 'recurring_program.restore_auto_link' : 'recurring_program.restore_link')}</Text>}
+                      </TouchableOpacity>
+                    </View>
                   ) : null}
 
                   {/* AUTO-RENEWAL-1 — échéance confirmée par Oryalis : signalée, et annulable. */}
@@ -938,9 +991,18 @@ export default function RecurringProgramScreen() {
                       <Text style={styles.occurrenceHint}>🔁 {t('recurring_program.auto_renewal_done')}</Text>
                       {revertConfirmId === occurrence.id ? (
                         <View style={styles.confirmRow}>
-                          <Text style={styles.confirmText}>{t('recurring_program.auto_renewal_revert_confirm')}</Text>
+                          <SkipReasonFields reason={skipReason} detail={skipDetail} onReasonChange={setSkipReason} onDetailChange={setSkipDetail} />
+                          <Text style={styles.confirmText}>
+                            {(() => {
+                              const autoAmount = linkedOrders.filter(o => o.auto_renewal && o.amount != null).reduce((sum, o) => sum + (o.amount ?? 0), 0)
+                              const month = monthNumberById[occurrence.id]
+                              return autoAmount > 0
+                                ? t('recurring_program.auto_renewal_revert_confirm', { month, amount: formatMoney(autoAmount, locale) })
+                                : t('recurring_program.auto_renewal_revert_confirm_no_amount', { month })
+                            })()}
+                          </Text>
                           <View style={styles.confirmActions}>
-                            <TouchableOpacity onPress={() => setRevertConfirmId(null)} disabled={revertingId === occurrence.id}>
+                            <TouchableOpacity onPress={() => { setRevertConfirmId(null); resetSkipReason() }} disabled={revertingId === occurrence.id}>
                               <Text style={styles.confirmCancelText}>{t('common.cancel')}</Text>
                             </TouchableOpacity>
                             <TouchableOpacity onPress={() => handleRevertAutoRenewal(occurrence)} disabled={revertingId === occurrence.id}>
@@ -951,7 +1013,7 @@ export default function RecurringProgramScreen() {
                           </View>
                         </View>
                       ) : (
-                        <TouchableOpacity onPress={() => setRevertConfirmId(occurrence.id)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                        <TouchableOpacity onPress={() => { resetSkipReason(); setRevertConfirmId(occurrence.id) }} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                           <Text style={styles.revertLink}>{t('recurring_program.auto_renewal_revert')}</Text>
                         </TouchableOpacity>
                       )}
@@ -1216,7 +1278,7 @@ function makeStyles(colors: ThemeColors) {
     checkBoxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
     checkMark: { color: colors.onPrimary, fontFamily: fonts.bold, fontSize: 12 },
     checkinText: { flex: 1, fontSize: 13, fontFamily: fonts.medium, color: colors.text },
-    revertLink: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.danger },
+    revertLink: { fontSize: 12.5, fontFamily: fonts.medium, color: colors.textSecondary, textDecorationLine: 'underline' },
 
     sectionTitle: { fontSize: 12, fontFamily: fonts.bold, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.6, marginTop: 4 },
 

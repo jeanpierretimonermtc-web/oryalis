@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChannelIcon } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, TouchableOpacity, StyleSheet, Modal, ActivityIndicator, ScrollView, useWindowDimensions } from 'react-native'
 import { router } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -231,7 +232,7 @@ export function FollowupCompletionModal({ followup, userId, initialChoice = null
                             onPress={() => { setInteractionType(typeOpt); setResult(null) }}
                             activeOpacity={0.7}
                           >
-                            <Text style={styles.chipIcon}>{TYPE_ICONS[typeOpt]}</Text>
+                            <ChannelIcon channel={typeOpt} emoji={TYPE_ICONS[typeOpt]} style={styles.chipIcon} size={16} />
                             <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>
                               {t(`interaction_types.${typeOpt}`)}
                             </Text>

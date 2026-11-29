@@ -322,7 +322,7 @@
     "sensitive_empty": "Aucune information sensible renseignée (santé, allergies, points de vigilance).",
     "sensitive_error": "Impossible d'enregistrer les informations sensibles.",
     "sensitive_particularities_placeholder": "Une par ligne, ex. Allergie aux fruits à coque",
-    "segment_team_clients": "Clients de mon équipe",
+    "segment_team_clients": "Clients de mes partenaires",
     "action_heading_overdue": "Action prioritaire",
     "action_heading_today": "À faire aujourd’hui",
     "action_heading_soon": "Bientôt",
@@ -424,7 +424,13 @@
     "synthesis_ended_around": "bientôt fini ({{date}})",
     "synthesis_suggest_subscription": "Acheté plusieurs fois : lui proposer un abonnement ?",
     "synthesis_reorder": "Proposer de recommander",
-    "synthesis_all_orders": "Toutes les commandes"
+    "synthesis_all_orders": "Toutes les commandes",
+    "synthesis_reorder_all": "Proposer pour tout ({{count}})",
+    "synthesis_reorder_proposed": "Proposé le {{date}}",
+    "segment_mine": "Mes contacts",
+    "partner_customer_of": "Client de {{name}}",
+    "header_partner_customers_one": "{{count}} client de mes partenaires",
+    "header_partner_customers_other": "{{count}} clients de mes partenaires"
   },
   "appointments": {
     "title": "Rendez-vous",
@@ -2258,7 +2264,11 @@
     "open_sms": "📱 Ouvrir SMS",
     "open_email": "📧 Ouvrir l'e-mail",
     "email_unavailable": "E-mail indisponible — aucune adresse enregistrée",
-    "all_channels": "Tous"
+    "all_channels": "Tous",
+    "sent_question": "Le message est parti ?",
+    "sent_hint": "ORYALIS ne voit ni WhatsApp ni ta messagerie : confirme une fois le message envoyé.",
+    "sent_yes": "Oui, c’est envoyé",
+    "sent_no": "Non, pas encore"
   },
   "interactions": {
     "title": "Interactions",
@@ -2354,13 +2364,13 @@
     "occurrences_progress": "{{done}} / {{total}} échéances",
     "occurrences_remaining_one": "{{count}} restante",
     "occurrences_remaining_other": "{{count}} restantes",
-    "occurrences_breakdown": "{{confirmed}} confirmée(s) · {{skipped}} non réalisée(s)",
+    "occurrences_breakdown": "{{confirmed}} confirmée(s) · {{skipped}} sans commande",
     "until": "Jusqu'au {{date}}",
     "action_pause": "Mettre en pause",
     "action_reactivate": "Réactiver",
     "action_cancel": "Annuler",
     "action_confirm_occurrence": "Confirmer",
-    "action_skip_occurrence": "Non réalisée",
+    "action_skip_occurrence": "Sans commande",
     "confirm_pause": "Mettre ce programme en pause ? La fréquence et l'historique sont conservés, il n'apparaîtra plus dans les prochaines échéances.",
     "confirm_cancel": "Annuler ce programme ? L'historique des commandes est conservé, rien n'est supprimé.",
     "reactivate_choice_title": "Comment souhaitez-vous reprendre ?",
@@ -2386,7 +2396,7 @@
     "occurrence_status_scheduled": "Prévue",
     "occurrence_status_due": "À confirmer",
     "occurrence_status_confirmed": "Confirmée",
-    "occurrence_status_skipped": "Non réalisée",
+    "occurrence_status_skipped": "Sans commande",
     "automatic_order_expected": "Commande automatique prévue",
     "no_order_details": "Aucun détail de commande enregistré",
     "add_order_details": "Ajouter les détails",
@@ -2404,8 +2414,8 @@
     "renewal_error": "La modification a échoué. Réessaie.",
     "auto_renewal_pending": "Renouvellement automatique : cette échéance sera confirmée automatiquement.",
     "auto_renewal_done": "Renouvelé automatiquement",
-    "auto_renewal_revert": "Ce renouvellement n'a pas eu lieu",
-    "auto_renewal_revert_confirm": "L'échéance passera en « non réalisée » et la commande recopiée automatiquement sera supprimée. Les commandes saisies à la main ne sont pas touchées.",
+    "auto_renewal_revert": "↩ Pas de commande ce mois-ci ?",
+    "auto_renewal_revert_confirm": "Le mois {{month}} sera noté sans commande. La commande recopiée automatiquement ({{amount}}) sera supprimée et ne comptera plus dans ton chiffre d’affaires. Les commandes que tu as saisies toi-même restent.",
     "auto_renewal_reverted_note": "Renouvellement automatique signalé comme n'ayant pas eu lieu",
     "auto_renewal_order_tag": "recopiée automatiquement",
     "brand_title": "Marque du programme",
@@ -2434,7 +2444,21 @@
     "month_n": "Mois {{n}}",
     "month_progress": "Mois {{current}} · {{done}} commande(s) passée(s)",
     "month_total": "{{total}} mois prévus",
-    "month_no_end": "sans date de fin : continue chaque mois"
+    "month_no_end": "sans date de fin : continue chaque mois",
+    "auto_renewal_revert_confirm_no_amount": "Le mois {{month}} sera noté sans commande. La commande recopiée automatiquement sera supprimée et ne comptera plus dans ton chiffre d’affaires. Les commandes que tu as saisies toi-même restent.",
+    "skip_reason_title": "Pourquoi pas de commande ?",
+    "skip_reasons": {
+      "pause": "Pause demandée",
+      "payment": "Paiement refusé",
+      "stock": "Encore du stock",
+      "stop": "Veut arrêter l’abonnement",
+      "other": "Autre raison"
+    },
+    "skip_reason_detail_placeholder": "Précision (facultatif)",
+    "skip_reason_label": "Raison : {{reason}}",
+    "skip_confirm": "Noter sans commande",
+    "restore_link": "↩ Finalement, il y a eu une commande",
+    "restore_auto_link": "↩ Finalement, il y a eu une commande (la recopier à nouveau)"
   },
   "lrp": {
     "program_title": "Programme {{name}}",
@@ -2469,7 +2493,7 @@
     "duration_label": "Durée",
     "duration_open_ended": "Sans fin",
     "duration_occurrence_limit": "Nombre d'échéances",
-    "duration_occurrence_limit_hint": "Ce nombre représente des échéances (cycles prévus), pas des commandes réussies — une échéance marquée « non réalisée » compte quand même.",
+    "duration_occurrence_limit_hint": "Ce nombre représente des échéances (mois prévus), pas des commandes réussies : un mois noté « sans commande » compte quand même.",
     "duration_end_date": "Jusqu'à une date",
     "duration_end_date_hint": "Fin calendaire fixe, même si une échéance attendue n'a jamais donné lieu à une commande.",
     "occurrences_suffix": "échéances",
@@ -2979,5 +3003,11 @@
     "months_done_zero": "aucun mois effectué",
     "months_done_one": "{{count}} mois effectué",
     "months_done_other": "{{count}} mois effectués"
+  },
+  "reorder": {
+    "title": "Proposer de recommander",
+    "subject": "Proposition de recommande : {{products}}",
+    "email_subject": "Ta prochaine commande",
+    "message": "Bonjour {{name}} 🌿 Ta dernière commande de {{products}} date du {{date}} : il est sans doute temps d’en reprendre. Tu veux que je m’occupe de ta prochaine commande ? {{me}}"
   }
 }

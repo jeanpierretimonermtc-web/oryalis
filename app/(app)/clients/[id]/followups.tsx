@@ -1,4 +1,5 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from 'react'
+import { ChannelIcon } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView, ActivityIndicator, Platform, useWindowDimensions } from 'react-native'
 import { Stack, router, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { BackButton } from '@/shared/components/ui/BackButton'
@@ -369,7 +370,7 @@ export default function ClientFollowupsScreen() {
                     <View style={styles.badgeRow}>
                       {item.actionType ? (
                         <View style={styles.actionTypeBadge}>
-                          <Text style={styles.actionTypeIcon}>{ACTION_ICONS[item.actionType]}</Text>
+                          <ChannelIcon channel={item.actionType} emoji={ACTION_ICONS[item.actionType]} style={styles.actionTypeIcon} size={16} />
                           <Text style={styles.actionTypeText}>{t(`next_action_types.${item.actionType}`)}</Text>
                         </View>
                       ) : null}
@@ -699,7 +700,7 @@ function FollowupModal({ clientId, userId, currentPipeline, editingFollowup, con
                 onPress={() => setActionType(actionType === at ? null : at)}
                 activeOpacity={0.7}
               >
-                <Text style={styles.actionTypeChipIcon}>{ACTION_ICONS[at]}</Text>
+                <ChannelIcon channel={at} emoji={ACTION_ICONS[at]} style={styles.actionTypeChipIcon} size={16} />
                 <Text style={[styles.actionTypeChipLabel, actionType === at && styles.actionTypeChipLabelActive]}>
                   {t(`next_action_types.${at}`)}
                 </Text>

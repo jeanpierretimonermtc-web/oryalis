@@ -12,6 +12,8 @@ import type { Client, Followup, Interaction, Note, OrderItem, OrderListItem, Rec
 import type { AppointmentWithContext } from '@/features/appointments/appointmentTypes'
 import { hybridLinesFromItems } from '@/features/orders/orderItemService'
 import { SubscriptionCard } from './SubscriptionCard'
+import { reorderProposedAt } from '@/features/orders/reorderProposal'
+import type { ReorderProduct } from '@/features/orders/reorderProposal'
 
 interface Props {
   client: Client
@@ -32,6 +34,8 @@ interface Props {
   isDesktop: boolean
   onEditExpectations: () => void
   onAddOrder: () => void
+  // Proposer de recommander un ou plusieurs produits bientôt finis (message à la cliente).
+  onProposeReorder: (products: ReorderProduct[]) => void
   onPlanAppointment: () => void
   onAddNote: () => void
   onOpenHistory: () => void
@@ -147,6 +151,11 @@ export function ContactSynthesis(props: Props) {
     }
     return list
   }, [sortedOrders, orderItemsByOrderId, props.runoutDays])
+
+  const reorderSoon = addDays(todayStr, 7)
+  const endingProducts = oneOffProducts.filter(p => p.runout <= reorderSoon)
+  const toReorder = (p: { name: string; date: string; runout: string }): ReorderProduct => ({ name: p.name, orderDate: p.date, runout: p.runout })
+  const endingNotProposed = endingProducts.filter(p => !reorderProposedAt(toReorder(p), interactions))
 
   // Produits : lignes des commandes les plus récentes, complétées par les recommandations.
   const products = useMemo(() => {
@@ -330,9 +339,17 @@ export function ContactSynthesis(props: Props) {
 
         {oneOffProducts.length > 0 ? (
           <View style={styles.orderSection}>
-            <Text style={styles.orderSectionTitle}>🛍️ {t('clients.synthesis_one_off_section')}</Text>
+            <View style={styles.orderSectionHeader}>
+              <Text style={styles.orderSectionTitle}>🛍️ {t('clients.synthesis_one_off_section')}</Text>
+              {endingNotProposed.length >= 2 ? (
+                <TouchableOpacity style={styles.smallBtnSolid} onPress={() => props.onProposeReorder(endingNotProposed.map(toReorder))} activeOpacity={0.85}>
+                  <Text style={styles.smallBtnSolidText}>{t('clients.synthesis_reorder_all', { count: endingNotProposed.length })}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
             {oneOffProducts.map((p, i) => {
-              const ending = p.runout <= addDays(todayStr, 7)
+              const ending = p.runout <= reorderSoon
+              const proposedAt = ending ? reorderProposedAt(toReorder(p), interactions) : null
               return (
                 <View key={i} style={styles.oneOffRow}>
                   <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -347,8 +364,10 @@ export function ContactSynthesis(props: Props) {
                     {p.repeat && programSummaries.length === 0 ? <Text style={styles.hintText}>💡 {t('clients.synthesis_suggest_subscription')}</Text> : null}
                   </View>
                   {ending ? (
-                    <TouchableOpacity style={styles.smallBtn} onPress={props.onAddOrder} activeOpacity={0.8}>
-                      <Text style={styles.smallBtnText}>{t('clients.synthesis_reorder')}</Text>
+                    <TouchableOpacity style={proposedAt ? styles.proposedBtn : styles.smallBtn} onPress={() => props.onProposeReorder([toReorder(p)])} activeOpacity={0.8}>
+                      <Text style={proposedAt ? styles.proposedBtnText : styles.smallBtnText}>
+                        {proposedAt ? `✓ ${t('clients.synthesis_reorder_proposed', { date: fmtShort(proposedAt) })}` : t('clients.synthesis_reorder')}
+                      </Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
@@ -410,6 +429,11 @@ function makeStyles(colors: ThemeColors) {
     smallBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primaryLight },
     smallBtnText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.primary },
     orderSection: { gap: 8, paddingTop: 4 },
+    orderSectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+    smallBtnSolid: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.primary },
+    smallBtnSolidText: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.onPrimary },
+    proposedBtn: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bgDim },
+    proposedBtnText: { fontSize: 12.5, fontFamily: fonts.medium, color: colors.textSecondary },
     orderSectionTitle: { fontSize: 11.5, fontFamily: fonts.bold, color: colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.4 },
     programRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: colors.secondaryLight },
     oneOffRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border },

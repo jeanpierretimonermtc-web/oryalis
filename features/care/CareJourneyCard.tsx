@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChannelIcon, ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
 import { router } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -155,7 +156,7 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
 
   // ── Accompagnement en cours (ou toutes ses étapes faites, encore modifiables) ─────────────
   const channel = (next?.action_type ?? 'whatsapp') as CareChannel
-  const channelLabel = `${CARE_CHANNEL_ICON[channel] ?? '💬'} ${t(`next_action_types.${channel}`)}`
+  const channelLabel = channel === 'whatsapp' ? t(`next_action_types.${channel}`) : `${CARE_CHANNEL_ICON[channel] ?? '💬'} ${t(`next_action_types.${channel}`)}`
   const messageChannel = (messageStep?.action_type ?? 'whatsapp') as CareChannel
   const lastIndex = steps.length - 1
 
@@ -204,7 +205,7 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
             <View style={styles.btnRow}>
               {next.message_body ? (
                 <TouchableOpacity style={styles.primaryBtn} onPress={() => (onSendStep ? onSendStep(next) : setMessageStep(next))} activeOpacity={0.85}>
-                  <Text style={styles.primaryBtnText}>{CARE_CHANNEL_ICON[channel] ?? '💬'} {t('care.send')}</Text>
+                  <ChannelLabel channel={channel} emoji={CARE_CHANNEL_ICON[channel] ?? '💬'} style={styles.primaryBtnText} center>{t('care.send')}</ChannelLabel>
                 </TouchableOpacity>
               ) : null}
               <TouchableOpacity style={styles.outlineBtn} onPress={() => onCompleteStep(next)} activeOpacity={0.8}>
@@ -238,7 +239,9 @@ export function CareJourneyCard({ client, userId, advisorName, journey, steps, o
                   <TouchableOpacity key={s.id} style={styles.stepRow} onPress={() => setOpenStepId(s.id)} activeOpacity={0.6}>
                     <View style={styles.rail}>
                       <View style={[styles.node, s.done && styles.nodeDone, isNext && styles.nodeNext, skipped && styles.nodeSkipped]}>
-                        <Text style={[styles.nodeIcon, s.done && styles.nodeIconDone]}>{icon}</Text>
+                        {!s.done && !skipped && (s.action_type ?? 'whatsapp') === 'whatsapp'
+                          ? <ChannelIcon channel="whatsapp" emoji={null} size={14} />
+                          : <Text style={[styles.nodeIcon, s.done && styles.nodeIconDone]}>{icon}</Text>}
                       </View>
                       {index < lastIndex ? <View style={[styles.connector, s.done ? styles.connectorDone : styles.connectorTodo]} /> : null}
                     </View>

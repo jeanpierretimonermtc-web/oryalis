@@ -322,7 +322,7 @@
     "sensitive_empty": "No sensitive information yet (health, allergies, things to watch out for).",
     "sensitive_error": "Could not save sensitive information.",
     "sensitive_particularities_placeholder": "One per line, e.g. Nut allergy",
-    "segment_team_clients": "My team’s customers",
+    "segment_team_clients": "My partners’ customers",
     "action_heading_overdue": "Priority action",
     "action_heading_today": "To do today",
     "action_heading_soon": "Coming up",
@@ -424,7 +424,13 @@
     "synthesis_ended_around": "running out ({{date}})",
     "synthesis_suggest_subscription": "Bought several times: suggest a subscription?",
     "synthesis_reorder": "Suggest reordering",
-    "synthesis_all_orders": "All orders"
+    "synthesis_all_orders": "All orders",
+    "synthesis_reorder_all": "Suggest all ({{count}})",
+    "synthesis_reorder_proposed": "Suggested on {{date}}",
+    "segment_mine": "My contacts",
+    "partner_customer_of": "Customer of {{name}}",
+    "header_partner_customers_one": "{{count}} partner’s customer",
+    "header_partner_customers_other": "{{count}} partners’ customers"
   },
   "appointments": {
     "title": "Appointments",
@@ -2258,7 +2264,11 @@
     "open_sms": "📱 Open SMS",
     "open_email": "📧 Open email",
     "email_unavailable": "Email unavailable — no address on file",
-    "all_channels": "All"
+    "all_channels": "All",
+    "sent_question": "Has the message been sent?",
+    "sent_hint": "ORYALIS can’t see WhatsApp or your mailbox: confirm once the message is on its way.",
+    "sent_yes": "Yes, it’s sent",
+    "sent_no": "Not yet"
   },
   "interactions": {
     "title": "Interactions",
@@ -2354,13 +2364,13 @@
     "occurrences_progress": "{{done}} / {{total}} due dates",
     "occurrences_remaining_one": "{{count}} remaining",
     "occurrences_remaining_other": "{{count}} remaining",
-    "occurrences_breakdown": "{{confirmed}} confirmed · {{skipped}} not fulfilled",
+    "occurrences_breakdown": "{{confirmed}} confirmed · {{skipped}} without an order",
     "until": "Until {{date}}",
     "action_pause": "Pause",
     "action_reactivate": "Reactivate",
     "action_cancel": "Cancel",
     "action_confirm_occurrence": "Confirm",
-    "action_skip_occurrence": "Not fulfilled",
+    "action_skip_occurrence": "No order",
     "confirm_pause": "Pause this program? Frequency and history are kept, and it will stop appearing in upcoming deadlines.",
     "confirm_cancel": "Cancel this program? Order history is kept, nothing is deleted.",
     "reactivate_choice_title": "How would you like to resume?",
@@ -2386,7 +2396,7 @@
     "occurrence_status_scheduled": "Scheduled",
     "occurrence_status_due": "To confirm",
     "occurrence_status_confirmed": "Confirmed",
-    "occurrence_status_skipped": "Not fulfilled",
+    "occurrence_status_skipped": "No order",
     "automatic_order_expected": "Automatic order expected",
     "no_order_details": "No order details recorded",
     "add_order_details": "Add order details",
@@ -2404,8 +2414,8 @@
     "renewal_error": "The change failed. Please try again.",
     "auto_renewal_pending": "Automatic renewal: this cycle will be confirmed automatically.",
     "auto_renewal_done": "Renewed automatically",
-    "auto_renewal_revert": "This renewal did not happen",
-    "auto_renewal_revert_confirm": "The cycle will be marked \"not completed\" and the automatically copied order will be deleted. Orders entered manually are not affected.",
+    "auto_renewal_revert": "↩ No order this month?",
+    "auto_renewal_revert_confirm": "Month {{month}} will be marked as having no order. The automatically copied order ({{amount}}) will be deleted and will no longer count in your revenue. Orders you entered yourself are kept.",
     "auto_renewal_reverted_note": "Automatic renewal reported as not having happened",
     "auto_renewal_order_tag": "copied automatically",
     "brand_title": "Programme brand",
@@ -2434,7 +2444,21 @@
     "month_n": "Month {{n}}",
     "month_progress": "Month {{current}} · {{done}} order(s) placed",
     "month_total": "{{total}} months planned",
-    "month_no_end": "no end date: continues every month"
+    "month_no_end": "no end date: continues every month",
+    "auto_renewal_revert_confirm_no_amount": "Month {{month}} will be marked as having no order. The automatically copied order will be deleted and will no longer count in your revenue. Orders you entered yourself are kept.",
+    "skip_reason_title": "Why no order?",
+    "skip_reasons": {
+      "pause": "Asked for a pause",
+      "payment": "Payment declined",
+      "stock": "Still has stock",
+      "stop": "Wants to stop the subscription",
+      "other": "Other reason"
+    },
+    "skip_reason_detail_placeholder": "Details (optional)",
+    "skip_reason_label": "Reason: {{reason}}",
+    "skip_confirm": "Mark as no order",
+    "restore_link": "↩ There was an order after all",
+    "restore_auto_link": "↩ There was an order after all (copy it again)"
   },
   "lrp": {
     "program_title": "{{name}} program",
@@ -2469,7 +2493,7 @@
     "duration_label": "Duration",
     "duration_open_ended": "No end date",
     "duration_occurrence_limit": "Number of orders",
-    "duration_occurrence_limit_hint": "This number represents due dates (scheduled cycles), not successful orders — a due date marked \"not fulfilled\" still counts.",
+    "duration_occurrence_limit_hint": "This number counts scheduled cycles, not successful orders: a month marked “no order” still counts.",
     "duration_end_date": "Until a date",
     "duration_end_date_hint": "Fixed calendar end, even if an expected order never happened.",
     "occurrences_suffix": "orders",
@@ -2979,5 +3003,11 @@
     "months_done_zero": "no month done yet",
     "months_done_one": "{{count}} month done",
     "months_done_other": "{{count}} months done"
+  },
+  "reorder": {
+    "title": "Suggest a reorder",
+    "subject": "Reorder suggestion: {{products}}",
+    "email_subject": "Your next order",
+    "message": "Hi {{name}} 🌿 Your last order of {{products}} was on {{date}}, so you’re probably running low. Would you like me to take care of your next order? {{me}}"
   }
 }

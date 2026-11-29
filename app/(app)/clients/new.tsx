@@ -15,7 +15,7 @@ import { useContactQuota } from '@/features/clients/useContactQuota'
 import { isContactQuotaError } from '@/features/clients/quotaService'
 
 export default function NewClientScreen() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { colors } = useTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { session } = useAuth()
@@ -67,7 +67,7 @@ export default function NewClientScreen() {
         doterra_id: null,
         loyalty_notes: null,
         address: null,
-        language: 'fr',
+        language: i18n.language.startsWith('fr') ? 'fr' : 'en',
         next_lrp_date: null,
         lrp_status: 'not_enrolled',
         lrp_loyalty_percent: null,

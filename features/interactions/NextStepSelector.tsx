@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ChannelIcon } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/shared/components/ui/Input'
@@ -134,7 +135,7 @@ export function NextStepSelector({ value, onChange }: { value: NextStepValue; on
                   onPress={() => onChange({ ...value, followupActionType: active ? null : at })}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.chipIcon}>{ACTION_ICONS[at]}</Text>
+                  <ChannelIcon channel={at} emoji={ACTION_ICONS[at]} style={styles.chipIcon} size={16} />
                   <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>{t(`next_action_types.${at}`)}</Text>
                 </TouchableOpacity>
               )

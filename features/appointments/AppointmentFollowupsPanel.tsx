@@ -11,7 +11,7 @@ import type { Client, Followup, NextActionType } from '@/shared/lib/types'
 import { AutomationChannelPicker, AUTOMATION_CHANNEL_ICON } from '@/features/automations/AutomationChannelPicker'
 import type { AutomationChannel } from '@/features/automations/AutomationChannelPicker'
 import { createFollowup, getFollowupsByAppointment, updateFollowup } from '@/features/followups/followupService'
-import { FollowupActionFlow, followupActionKind, followupActionLabel } from '@/features/followups/FollowupActionFlow'
+import { FollowupActionFlow, FollowupActionText, followupActionKind } from '@/features/followups/FollowupActionFlow'
 
 type FlowClient = Pick<Client, 'first_name' | 'full_name' | 'next_lrp_date' | 'phone' | 'email'> & Partial<Pick<Client, 'timezone'>>
 
@@ -165,7 +165,7 @@ export function AppointmentFollowupsPanel({ appointmentId, clientId, client, use
             </View>
             {!f.done && kind ? (
               <TouchableOpacity style={styles.actBtn} onPress={() => setActing(f)} activeOpacity={0.8}>
-                <Text style={styles.actBtnText} numberOfLines={1}>{followupActionLabel(f, t)}</Text>
+                <FollowupActionText followup={f} style={styles.actBtnText} numberOfLines={1} />
               </TouchableOpacity>
             ) : null}
             {!f.done ? (

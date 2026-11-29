@@ -1,4 +1,5 @@
 import { useMemo, useState, useCallback, useEffect, useRef } from 'react'
+import { ChannelIcon } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, Modal, ScrollView, ActivityIndicator, Platform, useWindowDimensions } from 'react-native'
 import { Stack, router, useLocalSearchParams, useFocusEffect } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -190,7 +191,7 @@ export default function ClientInteractionsScreen() {
                       >
                         <View style={styles.headerRow}>
                           <View style={styles.typeBadge}>
-                            <Text style={styles.typeIcon}>{TYPE_ICONS[item.interaction_type]}</Text>
+                            <ChannelIcon channel={item.interaction_type} emoji={TYPE_ICONS[item.interaction_type]} style={styles.typeIcon} size={18} />
                             <Text style={styles.typeText}>{t(`interaction_types.${item.interaction_type}`)}</Text>
                           </View>
                           {item.interest_level ? (
@@ -353,7 +354,7 @@ function InteractionModal({ clientId, userId, onClose, onSaved }: {
                   onPress={() => setType(it)}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.typeChipIcon}>{TYPE_ICONS[it]}</Text>
+                  <ChannelIcon channel={it} emoji={TYPE_ICONS[it]} style={styles.typeChipIcon} size={16} />
                   <Text style={[styles.typeChipLabel, type === it && styles.typeChipLabelActive]}>
                     {t(`interaction_types.${it}`)}
                   </Text>
@@ -536,7 +537,7 @@ function InteractionOutcomeModal({ interaction, mode, onClose, onSaved }: {
               {mode === 'complete' ? t('interactions.complete_title') : t('interactions.edit_outcome_title')}
             </Text>
             <View style={styles.outcomeSubjectRow}>
-              <Text style={styles.typeIcon}>{TYPE_ICONS[interaction.interaction_type]}</Text>
+              <ChannelIcon channel={interaction.interaction_type} emoji={TYPE_ICONS[interaction.interaction_type]} style={styles.typeIcon} size={18} />
               <Text style={styles.outcomeSubjectText} numberOfLines={1}>
                 {interaction.subject || t(`interaction_types.${interaction.interaction_type}`)}
               </Text>

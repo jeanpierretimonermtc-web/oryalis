@@ -158,7 +158,7 @@ export async function processAutoRenewals(userId: string): Promise<void> {
 // "Ce renouvellement n'a pas eu lieu" : l'échéance devient "non réalisée" et la commande recopiée
 // automatiquement est supprimée. Le calendrier n'est pas modifié (une échéance non réalisée
 // consomme son cycle, comme skipOccurrence) ; les commandes saisies à la main restent intactes.
-export async function revertAutoRenewal(occurrence: RecurringProgramOccurrence): Promise<void> {
+export async function revertAutoRenewal(occurrence: RecurringProgramOccurrence, reason?: string | null): Promise<void> {
   if (!occurrence.auto_confirmed || occurrence.status !== 'confirmed') return
   const { data: autoOrders, error } = await supabase
     .from('orders')
@@ -173,9 +173,22 @@ export async function revertAutoRenewal(occurrence: RecurringProgramOccurrence):
     .update({
       status: 'skipped',
       confirmed_at: null,
-      notes: i18n.t('recurring_program.auto_renewal_reverted_note'),
+      notes: reason?.trim() || i18n.t('recurring_program.auto_renewal_reverted_note'),
       updated_at: new Date().toISOString(),
     })
     .eq('id', occurrence.id)
   if (updateError) throw updateError
+}
+
+// Retour en arrière sur « Sans commande » (clic par erreur) : l'échéance redevient confirmée.
+// Un renouvellement automatique annulé retrouve sa commande recopiée. Le calendrier ne bouge pas :
+// une échéance confirmée ou sans commande consomme le même cycle.
+export async function restoreSkippedOccurrence(occurrence: RecurringProgramOccurrence, program: RecurringProgram): Promise<void> {
+  if (occurrence.status !== 'skipped') return
+  if (occurrence.auto_confirmed) await copyOrderForOccurrence(program.user_id, program, occurrence)
+  const { error } = await supabase
+    .from('recurring_program_occurrences')
+    .update({ status: 'confirmed', confirmed_at: new Date().toISOString(), notes: null, updated_at: new Date().toISOString() })
+    .eq('id', occurrence.id)
+  if (error) throw error
 }
