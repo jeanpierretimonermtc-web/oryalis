@@ -108,6 +108,8 @@ assets/
   splash.png
   splash-icon.png
 
+landing/                   Landing statique (HTML/CSS/JS sans build), copiée dans dist/landing au build :
+                            aperçu non indexé sur oryalis.vercel.app/landing/. Voir landing/README.md
 supabase/migrations/       SQL de référence datée (non exécuté via CLI) — convention à préférer
 supabase/functions/        Edge Functions Deno : stripe-webhook, revenuecat-webhook, create-checkout-session,
                             create-billing-portal, record-security-login, _shared/ (stripe.ts, http.ts)
@@ -495,7 +497,8 @@ Clients, RDV, Notes, Relances, Recommandations, Module doTERRA, Dashboard KPI, S
 - [x] Stripe abonnements (Free / Pro 29€ / Cabinet 79€) — `features/subscriptions/subscriptionService.ts`
 - [x] Webhook Stripe → table `subscriptions` — `supabase/functions/stripe-webhook/`, `create-checkout-session/`, `create-billing-portal/`, `revenuecat-webhook/` (Edge Functions, non listées ailleurs dans ce doc — voir Architecture dossiers)
 - [x] Gates fonctionnalités selon plan — `features/subscriptions/AdvisorGate.tsx` + `useEntitlements.ts`
-- [ ] Landing page oryalis.app — pas trouvée dans ce repo
+- [~] Landing page — `landing/` (aperçu sur oryalis.vercel.app/landing/). Reste : mentions légales [À COMPLÉTER],
+  captures avec un compte de démo, publication sur oryalis.app (2e projet Vercel, Root Directory `landing`)
 - [x] Onboarding guidé — `app/(auth)/onboarding.tsx` + table `onboarding_events` (nombre d'étapes non revérifié)
 - [ ] Emails transactionnels (Resend) — aucune référence trouvée dans le code, pas implémenté
 - [x] Paramètres langue + timezone — `app/(app)/settings.tsx` (champs `locale`, `timezone`)
@@ -531,6 +534,9 @@ prochaine passe de la roadmap plutôt que de les laisser invisibles ici.
 ---
 
 ## Plans tarifaires cibles
+
+⚠️ Offres réellement affichées (app + landing, 2026-11-29) : **Gratuit** (20 contacts) et **Conseiller**
+14,90 €/mois ou 149 €/an. Le tableau ci-dessous est l'ancienne cible.
 
 | Plan | Prix | Limites |
 |---|---|---|
