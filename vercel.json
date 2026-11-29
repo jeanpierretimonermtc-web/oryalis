@@ -45,6 +45,11 @@
       "source": "/landing",
       "destination": "/landing/",
       "permanent": false
+    },
+    {
+      "source": "/landing/en",
+      "destination": "/landing/en/",
+      "permanent": false
     }
   ]
 }
