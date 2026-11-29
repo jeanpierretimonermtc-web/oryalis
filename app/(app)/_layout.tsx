@@ -153,7 +153,7 @@ function useNowStamp(timeZone: string) {
 
 // ── Sidebar (web ≥768px) ────────────────────────────────────────────────────
 
-function Sidebar({ pathname, timeZone }: { pathname: string; timeZone: string }) {
+function Sidebar({ pathname, timeZone, avatarUrl }: { pathname: string; timeZone: string; avatarUrl: string | null }) {
   const { t } = useTranslation()
   const { session } = useAuth()
   const { colors, mode } = useTheme()
@@ -213,7 +213,9 @@ function Sidebar({ pathname, timeZone }: { pathname: string; timeZone: string })
       <View style={styles.sidebarFooter}>
         <View style={styles.userRow}>
           <View style={styles.userAvatar}>
-            <Text style={styles.userAvatarText}>{firstName.charAt(0).toUpperCase()}</Text>
+            {avatarUrl
+              ? <Image source={{ uri: avatarUrl }} style={styles.userAvatarImg} />
+              : <Text style={styles.userAvatarText}>{firstName.charAt(0).toUpperCase()}</Text>}
           </View>
           <Text style={styles.userName} numberOfLines={1}>{firstName}</Text>
         </View>
@@ -293,7 +295,7 @@ export default function AppLayout() {
     <AppConfigProvider>
       <View style={[styles.root, isWide && styles.rootWide]}>
         {isWide
-          ? <Sidebar pathname={pathname} timeZone={timeZone} />
+          ? <Sidebar pathname={pathname} timeZone={timeZone} avatarUrl={avatarUrl} />
           : isRootRoute && (
             <View style={styles.mobileHeader}>
               <StatusBar style="light" />
@@ -424,6 +426,7 @@ function makeStyles(colors: ThemeColors) {
   sidebarFooter: { paddingHorizontal: 12, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, gap: 4 },
   userRow:       { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, borderRadius: 8, backgroundColor: colors.bg },
   userAvatar:    { width: 30, height: 30, borderRadius: 15, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  userAvatarImg: { width: 30, height: 30, borderRadius: 15 },
   userAvatarText:{ color: colors.textInverse, fontSize: 13, fontFamily: fonts.bold },
   userName:      { fontSize: 13, fontFamily: fonts.medium, color: colors.text, flex: 1 },
 
