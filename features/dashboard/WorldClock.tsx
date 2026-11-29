@@ -88,7 +88,14 @@ export function WorldClock({ priorityClientIds = [] }: { priorityClientIds?: str
         })}
         {zones.length === 0 ? (
           <TouchableOpacity style={[styles.card, styles.hintCard]} onPress={() => router.push('/(app)/clients' as any)} activeOpacity={0.75}>
-            <Text style={styles.cardSub}>🌍 {t('dashboard.clock_hint')}</Text>
+            <View style={[styles.hintBadge, analog && styles.hintBadgeAnalog]}>
+              <Text style={[styles.hintGlobe, analog && styles.hintGlobeAnalog]}>🌍</Text>
+              <View style={styles.hintPlus}><Text style={styles.hintPlusText}>+</Text></View>
+            </View>
+            <View style={styles.hintCopy}>
+              <Text style={styles.hintTitle}>{t('dashboard.clock_hint_title')}</Text>
+              <Text style={styles.hintSub} numberOfLines={2}>{t('dashboard.clock_hint')}</Text>
+            </View>
           </TouchableOpacity>
         ) : null}
       </ScrollView>
@@ -103,7 +110,16 @@ function makeStyles(colors: ThemeColors) {
     card: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, minWidth: 130 },
     myCard: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
     cardNight: { borderColor: colors.warning, backgroundColor: colors.warningLight },
-    hintCard: { maxWidth: 260 },
+    hintCard: { maxWidth: 290, borderStyle: 'dashed', borderColor: colors.textTertiary, backgroundColor: 'transparent' },
+    hintBadge: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.bgDim, alignItems: 'center', justifyContent: 'center' },
+    hintBadgeAnalog: { width: 52, height: 52, borderRadius: 26 },
+    hintGlobe: { fontSize: 20 },
+    hintGlobeAnalog: { fontSize: 26 },
+    hintPlus: { position: 'absolute', right: -2, bottom: -2, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.primary, borderWidth: 2, borderColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
+    hintPlusText: { color: colors.onPrimary, fontSize: 12, lineHeight: 14, fontFamily: fonts.bold },
+    hintCopy: { flexShrink: 1, gap: 1 },
+    hintTitle: { fontSize: 13, fontFamily: fonts.semibold, color: colors.text },
+    hintSub: { fontSize: 11.5, lineHeight: 15, fontFamily: fonts.body, color: colors.textSecondary },
     myTime: { fontSize: 24, fontFamily: fonts.display, color: colors.text, letterSpacing: -0.5 },
     zoneTime: { fontSize: 17, fontFamily: fonts.semibold, color: colors.text },
     zoneCity: { fontSize: 12.5, fontFamily: fonts.semibold, color: colors.text },

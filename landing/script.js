@@ -19,7 +19,7 @@ function selectScreen(tab) {
   document.getElementById('screen-description').textContent = screen.description;
   const image = document.getElementById('showcase-image');
   image.src = `assets/${name}.jpg`;
-  image.alt = `Écran ${screen.label} de l’application ORYALIS, données personnelles floutées`;
+  image.alt = `Écran ${screen.label} de l’application ORYALIS, compte de démonstration`;
   const button = document.getElementById('showcase-button');
   button.dataset.image = name;
   button.setAttribute('aria-label', `Agrandir l’écran ${screen.label}`);
@@ -48,7 +48,7 @@ const dialog = document.getElementById('lightbox');
 const lightboxImage = document.getElementById('lightbox-image');
 document.querySelectorAll('[data-image]').forEach(button => button.addEventListener('click', () => {
   lightboxImage.src = `assets/${button.dataset.image}.jpg`;
-  lightboxImage.alt = `${screens[button.dataset.image].title} — capture ORYALIS, données personnelles floutées`;
+  lightboxImage.alt = `${screens[button.dataset.image].title} — capture ORYALIS, compte de démonstration`;
   dialog.showModal();
 }));
 document.getElementById('close-lightbox').addEventListener('click', () => dialog.close());

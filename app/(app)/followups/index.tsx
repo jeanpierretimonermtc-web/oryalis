@@ -12,6 +12,7 @@ import { OpenActionLink } from '@/shared/components/ui/OpenActionLink'
 import { CompleteToggle } from '@/shared/components/ui/CompleteToggle'
 import { useFollowupBadge } from '@/features/notifications/useNotifications'
 import { EmptyState } from '@/shared/components/ui/EmptyState'
+import { ClientAvatar } from '@/features/clients/ClientAvatar'
 import { ScreenHeader } from '@/shared/components/ui/ScreenHeader'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import type { ThemeColors } from '@/shared/theme/colors'
@@ -36,13 +37,6 @@ function getScorePalette(score: number, colors: ThemeColors) {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-
-function initials(name: string) {
-  const parts = name.trim().split(' ').filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0][0].toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-}
 
 // ── Tab config ────────────────────────────────────────────────────────────────
 
@@ -102,11 +96,7 @@ function FollowupCard({ f, today, onRequestDone, onRequestAction, onRequestSheet
           accessibilityRole="button"
           accessibilityLabel={`${t('common.open')} ${f.title ?? f.content ?? ''}`}
         >
-          <View style={[styles.avatar, { backgroundColor: scorePalette.bg }]}>
-            <Text style={[styles.avatarText, { color: scorePalette.text }]}>
-              {initials(f.client?.full_name ?? '?')}
-            </Text>
-          </View>
+          <ClientAvatar name={f.client?.full_name ?? '?'} avatarUrl={f.client?.avatar_url} contactRole={f.client?.contact_role} email={f.client?.email} size={40} />
 
           <View style={styles.nameBlock}>
             <Text style={styles.clientName} numberOfLines={1}>{f.client?.full_name}</Text>
@@ -377,8 +367,6 @@ function makeStyles(colors: ThemeColors) {
 
   row1:      { flexDirection: 'row', alignItems: 'center', gap: 10 },
   row1Content: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  avatar:    { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  avatarText:{ fontSize: 14, fontFamily: fonts.bold },
   nameBlock: { flex: 1 },
   clientName:{ fontSize: 14, fontFamily: fonts.bold, color: colors.text },
 

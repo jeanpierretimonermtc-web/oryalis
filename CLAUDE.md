@@ -115,6 +115,8 @@ supabase/functions/        Edge Functions Deno : stripe-webhook, revenuecat-webh
                             create-billing-portal, record-security-login, _shared/ (stripe.ts, http.ts)
 scripts/legacy-migrations/ 52 scripts Node.js + pg historiques (migrate4 → migrate56 + migrate_agenda*),
                             déplacés hors racine le 2026-08-16 — dette archivée, voir README.md du dossier
+scripts/demo-account/      seed-demo.cjs : réinitialise le compte de démo timjp09@gmail.com (captures landing).
+                            Test à blanc par défaut, `--apply` pour écrire. Efface puis recrée tout le CRM du compte.
 ```
 
 ---

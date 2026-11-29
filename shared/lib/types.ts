@@ -849,7 +849,7 @@ export interface NetworkNode extends Pick<Client,
 }
 
 export interface FollowupWithClient extends Followup {
-  client: Pick<Client, 'id' | 'full_name' | 'first_name' | 'phone' | 'email' | 'next_lrp_date' | 'timezone' | 'contact_role' | 'pipeline_stage' | 'is_vip'>
+  client: Pick<Client, 'id' | 'full_name' | 'first_name' | 'phone' | 'email' | 'avatar_url' | 'next_lrp_date' | 'timezone' | 'contact_role' | 'pipeline_stage' | 'is_vip'>
 }
 
 export interface InteractionWithClient extends Interaction {

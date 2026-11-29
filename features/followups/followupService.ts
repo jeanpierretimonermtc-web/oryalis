@@ -53,7 +53,7 @@ export async function getFollowupsByAppointment(appointmentId: string) {
 export async function getPendingFollowups(userId: string) {
   const { data, error } = await supabase
     .from('followups')
-    .select('*, client:clients(id, full_name, first_name, phone, email, next_lrp_date, timezone, contact_role, pipeline_stage, is_vip)')
+    .select('*, client:clients(id, full_name, first_name, phone, email, avatar_url, next_lrp_date, timezone, contact_role, pipeline_stage, is_vip)')
     .eq('user_id', userId)
     .eq('done', false)
     .is('cancelled_at', null)

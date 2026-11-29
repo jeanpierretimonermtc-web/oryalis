@@ -15,7 +15,6 @@ import { LineIcon } from '@/shared/components/ui/LineIcon'
 import { useTheme } from '@/shared/theme/ThemeProvider'
 import { colors as brandColors, hexToRgba, type ThemeColors } from '@/shared/theme/colors'
 import { getRoleColors, getPrimaryRole } from '@/shared/theme/roleColors'
-import { gravatarUrl } from '@/shared/lib/gravatar'
 import { fonts } from '@/shared/theme/fonts'
 import type { ClientListItem, ContactRole, PipelineStage } from '@/shared/lib/types'
 import { PIPELINE_STAGES } from '@/shared/lib/types'
@@ -23,6 +22,7 @@ import { computeRelationshipHealth, relationshipHealthLabel, type RelationshipHe
 import { URGENCY_WINDOWS, isInUrgencyWindow, clientHasActionInWindow, type UrgencyWindow } from '@/features/clients/actionWindows'
 import { findDuplicates, type DuplicateReason } from '@/features/clients/duplicates'
 import { ContactsExamplePreview } from '@/features/clients/ContactsExamplePreview'
+import { ClientAvatar } from '@/features/clients/ClientAvatar'
 import { useClientBrandMap } from '@/features/brands/useBrands'
 import type { BrandRoleEntry } from '@/features/brands/useBrands'
 import { brandRoleLabel } from '@/features/brands/brandRoleLabels'
@@ -196,40 +196,6 @@ function nextActionSummary(
     ? `${sourceLabel} ${t('clients.timeline_today').toLowerCase()}`
     : `${sourceLabel} · ${dayLabel}`
   return { text, emoji, tier }
-}
-
-function initials(name: string) {
-  const parts = name.trim().split(' ').filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0][0].toUpperCase()
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-}
-
-// Couleur par rôle (pas par santé relationnelle, déjà visible via HealthPill à côté) —
-// même palette que les filtres de rôle et la fiche contact (getRoleColors/getPrimaryRole).
-// Ordre de priorité de la photo : upload manuel → Gravatar (si un email existe) → initiales.
-function ClientAvatar({ name, avatarUrl, contactRole, email }: { name: string; avatarUrl: string | null; contactRole: ContactRole[]; email: string | null }) {
-  const { colors } = useTheme()
-  const styles = useMemo(() => makeStyles(colors), [colors])
-  const rc = getRoleColors(getPrimaryRole(contactRole), colors)
-  const [gravatarFailed, setGravatarFailed] = useState(false)
-  const photoUrl = avatarUrl ?? (email && !gravatarFailed ? gravatarUrl(email) : null)
-  if (photoUrl) {
-    return (
-      <View style={[styles.avatarRing, { borderColor: rc.text }]}>
-        <Image
-          source={{ uri: photoUrl }}
-          style={styles.avatarRingImg}
-          onError={() => { if (!avatarUrl) setGravatarFailed(true) }}
-        />
-      </View>
-    )
-  }
-  return (
-    <View style={[styles.avatar, { backgroundColor: rc.bg }]}>
-      <Text style={[styles.avatarText, { color: rc.text }]}>{initials(name)}</Text>
-    </View>
-  )
 }
 
 function HealthPill({ health }: { health: RelationshipHealthInput }) {
@@ -1512,11 +1478,6 @@ function makeStyles(colors: ThemeColors) {
   pipelineContextLabel: { fontSize: 10, fontFamily: fonts.medium, color: colors.textTertiary },
   pipelineContextValue: { fontSize: 10, fontFamily: fonts.semibold, color: colors.textSecondary },
 
-  // ── Avatar ─────────────────────────────────────────────────────────────────
-  avatar:     { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 17, fontFamily: fonts.bold },
-  avatarRing:    { width: 46, height: 46, borderRadius: 23, borderWidth: 2.5, alignItems: 'center', justifyContent: 'center' },
-  avatarRingImg: { width: 38, height: 38, borderRadius: 19 },
 
   // ── Status pill ────────────────────────────────────────────────────────────
   pill:     { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 9999 },

@@ -1613,7 +1613,7 @@
     "pipeline_total_other": "{{count}} contacts",
     "mlm_no_brand": "Produits hors catalogue",
     "clock_me": "Moi · {{city}}",
-    "clock_hint": "Ajoute un fuseau horaire à un contact à l’étranger pour voir son heure ici.",
+    "clock_hint": "Ajoute son fuseau horaire : son heure s’affichera ici.",
     "risk_close": "Reporter",
     "risk_remind_title": "Me le rappeler…",
     "risk_remind_1w": "📅 Dans 1 semaine",
@@ -1622,7 +1622,8 @@
     "risk_dismiss": "✕ Ne plus signaler",
     "risk_followup_title": "Reprendre contact avec {{name}}",
     "risk_more_one": "+ {{count}} autre contact dormant",
-    "risk_more_other": "+ {{count}} autres contacts dormants"
+    "risk_more_other": "+ {{count}} autres contacts dormants",
+    "clock_hint_title": "Un contact à l’étranger ?"
   },
   "common": {
     "save": "Enregistrer",
