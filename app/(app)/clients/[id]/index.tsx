@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react'
+import { leadOriginText } from '@/features/leads/leadOrigin'
 import { ChannelLabel } from '@/shared/components/ui/ChannelIcon'
 import { View, Text, Image, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Linking, Platform, useWindowDimensions, Modal, TextInput } from 'react-native'
 import { router, Stack, useLocalSearchParams, useFocusEffect } from 'expo-router'
@@ -2688,6 +2689,15 @@ export default function ClientDetailScreen() {
                         <View style={styles.fieldBlock}>
                           <Text style={styles.fieldLabel}>{t('clients.fields.source').toUpperCase()}</Text>
                           <Text style={styles.fieldValue}>{client.source}</Text>
+                        </View>
+                      </View>
+                    ) : null}
+                    {leadOriginText(client.lead_provenance, client.lead_intent, t) ? (
+                      <View style={styles.fieldGridItem}>
+                        <View style={styles.fieldIconBox}><LinkIcon size={14} color={colors.textSecondary} strokeWidth={2} /></View>
+                        <View style={styles.fieldBlock}>
+                          <Text style={styles.fieldLabel}>{t('landing_leads.provenance').toUpperCase()}</Text>
+                          <Text style={styles.fieldValue}>{leadOriginText(client.lead_provenance, client.lead_intent, t)}</Text>
                         </View>
                       </View>
                     ) : null}

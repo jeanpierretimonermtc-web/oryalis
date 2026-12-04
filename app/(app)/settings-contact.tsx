@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
-import { Stack } from 'expo-router'
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity } from 'react-native'
+import { Stack, router } from 'expo-router'
 import { useTranslation } from 'react-i18next'
 import { Input } from '@/shared/components/ui/Input'
 import { Button } from '@/shared/components/ui/Button'
@@ -34,9 +34,12 @@ export default function ContactSettingsScreen() {
           <View style={styles.disabled}><Text style={styles.disabledText}>{session?.user?.email}</Text></View>
         </View>
         <Input label={t('settings.phone')} value={data.phone ?? ''} onChangeText={v => update({ phone: v })} keyboardType="phone-pad" placeholder="+33 6 12 34 56 78" />
-        <Input label={t('settings.website')} value={data.website ?? ''} onChangeText={v => update({ website: v })} keyboardType="url" autoCapitalize="none" placeholder="https://votresite.com" />
-        <Input label={t('settings.linkedin')} value={data.linkedin_url ?? ''} onChangeText={v => update({ linkedin_url: v })} keyboardType="url" autoCapitalize="none" placeholder="https://linkedin.com/in/…" />
-        <Button label={saved ? `✓  ${t('settings.saved')}` : t('settings.save')} onPress={() => save({ phone: data.phone, website: data.website, linkedin_url: data.linkedin_url })} loading={saving} />
+        <Button label={saved ? `✓  ${t('settings.saved')}` : t('settings.save')} onPress={() => save({ phone: data.phone })} loading={saving} />
+        {/* MY-LINKS-1 — site web, LinkedIn et réseaux se gèrent dans « Mes liens ». */}
+        <TouchableOpacity style={styles.linksRow} onPress={() => router.push('/(app)/settings-links' as any)} activeOpacity={0.75}>
+          <Text style={styles.linksText}>{t('links.contact_moved')}</Text>
+          <Text style={styles.linksCta}>{t('links.title')} ›</Text>
+        </TouchableOpacity>
         <View style={{ height: 40 }} />
       </ScrollView>
     </>
@@ -52,5 +55,8 @@ function makeStyles(colors: ThemeColors) {
   fieldLabel: { fontSize: 11, fontFamily: fonts.bold, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: 0.5 },
   disabled: { backgroundColor: colors.bgDim, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 13 },
   disabledText: { fontSize: 15, fontFamily: fonts.body, color: colors.textTertiary },
+  linksRow: { borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: 14, gap: 4 },
+  linksText: { fontSize: 13.5, fontFamily: fonts.body, color: colors.textSecondary },
+  linksCta: { fontSize: 14, fontFamily: fonts.semibold, color: colors.primary },
   })
 }

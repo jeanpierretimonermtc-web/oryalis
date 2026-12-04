@@ -118,14 +118,15 @@ export async function updateClientSensitive(id: string, input: ClientSensitiveIn
   return updateClient(id, input)
 }
 
+const CLIENT_LIST_COLUMNS = 'id, full_name, first_name, avatar_url, email, phone, status, pipeline_stage, contact_role, sponsor_id, last_interaction_at, next_action_at, next_action_type, next_action_source, is_vip, manually_inactive, created_at'
+
 export async function getClients(userId: string) {
-  const { data, error } = await supabase
-    .from('clients')
-    .select('id, full_name, first_name, avatar_url, email, phone, status, pipeline_stage, contact_role, sponsor_id, last_interaction_at, next_action_at, next_action_type, next_action_source, is_vip, manually_inactive, created_at')
-    .eq('user_id', userId)
-    .is('archived_at', null)
+  const query = (columns: string) => supabase.from('clients').select(columns).eq('user_id', userId).is('archived_at', null)
+  let { data, error } = await query(`${CLIENT_LIST_COLUMNS}, lead_provenance, lead_intent`)
+  // Colonnes de provenance absentes tant que la migration 20261206_landing_leads n'est pas exécutée.
+  if (error?.code === '42703') ({ data, error } = await query(CLIENT_LIST_COLUMNS))
   if (error) throw error
-  return sortByLastName(data as ClientListItem[])
+  return sortByLastName(data as unknown as ClientListItem[])
 }
 
 export async function getArchivedClients(userId: string) {

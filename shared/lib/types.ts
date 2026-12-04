@@ -420,6 +420,9 @@ export interface Client {
   first_contact_date: string | null
   first_purchase_date: string | null
   acquisition_source: AcquisitionSource | null
+  // LANDING-LEADS-1 — provenance et intention d'un prospect venu d'une landing (ex. landing-omega3, commande).
+  lead_provenance?: string | null
+  lead_intent?: string | null
   next_action_date: string | null
   next_action_type: NextActionType | null
   next_action_at: string | null
@@ -447,7 +450,8 @@ export interface Client {
 /** Lightweight projection of Client used by list screens, to keep egress low. */
 export type ClientListItem = Pick<Client,
   'id' | 'full_name' | 'first_name' | 'avatar_url' | 'email' | 'phone' | 'status' | 'pipeline_stage' | 'contact_role' | 'sponsor_id' |
-  'last_interaction_at' | 'next_action_at' | 'next_action_type' | 'next_action_source' | 'is_vip' | 'manually_inactive' | 'created_at'
+  'last_interaction_at' | 'next_action_at' | 'next_action_type' | 'next_action_source' | 'is_vip' | 'manually_inactive' | 'created_at' |
+  'lead_provenance' | 'lead_intent'
 >
 
 /** Projection légère de Client pour l'écran Contacts archivés — seules id/full_name/
@@ -521,6 +525,30 @@ export interface Followup {
 }
 
 // BRANDS-1 — marque saisie librement par l'utilisateur (unicité sur normalized_name en base).
+// MY-LINKS-1 — « Mes liens » (table user_links) : un lien par ligne, général (brand_id null) ou par marque.
+export type UserLinkKind =
+  | 'instagram' | 'facebook' | 'tiktok' | 'youtube' | 'linkedin' | 'whatsapp'
+  | 'website' | 'booking' | 'order' | 'landing' | 'signup' | 'catalog' | 'other'
+
+export interface UserLink {
+  id: string
+  user_id: string
+  brand_id: string | null
+  kind: UserLinkKind
+  url: string
+  label: string | null
+  position: number
+  // LANDING-LEADS-1 — lien « landing » : réception des prospects (schéma B), code de liaison.
+  accepts_leads?: boolean
+  lead_code?: string | null
+  last_lead_at?: string | null
+  // LANDING-LEADS-2 — connexion automatique : domaine et « p » tirés de l'adresse, validation owner.
+  lead_host?: string | null
+  lead_p?: string | null
+  lead_approved?: boolean
+  lead_review_requested_at?: string | null
+}
+
 export interface Brand {
   id: string
   user_id: string

@@ -287,3 +287,56 @@ export async function getSupportSnapshot(id: string) {
   if (error) throw error
   return data as Record<string, unknown>
 }
+
+// LANDING-LEADS-2 — landings connectées (schéma B) : registre et validations, réservés à l'owner.
+export interface OwnerLandingSite {
+  id: string
+  host: string
+  label: string | null
+  active: boolean
+  created_at: string
+  connected: number
+  last_lead_at: string | null
+}
+
+export interface OwnerLandingReview {
+  link_id: string
+  host: string
+  p: string
+  claimed_email: string | null
+  account_email: string
+  full_name: string | null
+  requested_at: string
+  pending: number
+}
+
+export async function listOwnerLandingSites(): Promise<OwnerLandingSite[]> {
+  const { data, error } = await supabase.rpc('owner_list_landing_sites')
+  if (error) throw error
+  return (data ?? []) as OwnerLandingSite[]
+}
+
+// Crée la landing ou régénère sa clé. La clé n'est renvoyée qu'une fois : seule son empreinte est stockée.
+export async function saveOwnerLandingSite(host: string, label: string): Promise<string> {
+  const { data, error } = await supabase.rpc('owner_save_landing_site', { p_host: host, p_label: label })
+  if (error) throw error
+  return data as string
+}
+
+export async function setOwnerLandingSiteActive(siteId: string, active: boolean): Promise<void> {
+  const { error } = await supabase.rpc('owner_set_landing_site_active', { p_site_id: siteId, p_active: active })
+  if (error) throw error
+}
+
+export async function listOwnerLandingReviews(): Promise<OwnerLandingReview[]> {
+  const { data, error } = await supabase.rpc('owner_list_landing_reviews')
+  if (error) throw error
+  return (data ?? []) as OwnerLandingReview[]
+}
+
+// Valider : les demandes en attente deviennent des contacts (nombre renvoyé). Refuser : réception coupée.
+export async function reviewOwnerLandingLink(linkId: string, approve: boolean): Promise<number> {
+  const { data, error } = await supabase.rpc('owner_review_landing_link', { p_link_id: linkId, p_approve: approve })
+  if (error) throw error
+  return (data ?? 0) as number
+}

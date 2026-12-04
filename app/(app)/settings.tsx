@@ -306,9 +306,6 @@ export default function SettingsMenuScreen() {
               <View style={styles.sep} />
               <NavRow icon="catalogs" title={t('settings.section_mlm_values')} desc={t('settings.mlm_values_desc')} onPress={nav('/(app)/settings-mlm-values')} styles={styles} colors={colors} accent={{ fg: colors.tertiary, bg: colors.tertiaryLight }} />
               <View style={styles.sep} />
-              {/* LEAD-PAGE-1 — page publique de prospect. */}
-              <NavRow icon="contact" title={t('lead_page.title')} desc={t('lead_page.nav_desc')} onPress={nav('/(app)/settings-lead-page')} styles={styles} colors={colors} accent={{ fg: colors.tertiary, bg: colors.tertiaryLight }} />
-              <View style={styles.sep} />
               <NavRow icon="import" title={t('settings.nav_import')} desc={t('settings.import_short_desc')} onPress={nav('/(app)/import')} styles={styles} colors={colors} accent={{ fg: colors.tertiary, bg: colors.tertiaryLight }} />
               <View style={styles.sep} />
               <NavRow icon="import" title={t('settings.export_contacts')} desc={t('settings.export_contacts_desc')} onPress={nav('/(app)/export')} styles={styles} colors={colors} accent={{ fg: colors.tertiary, bg: colors.tertiaryLight }} />
@@ -318,6 +315,15 @@ export default function SettingsMenuScreen() {
                   <NavRow icon="goals" title={t('goals.title')} desc={t('settings.nav_goals_desc')} onPress={nav('/(app)/goals')} styles={styles} colors={colors} accent={{ fg: colors.tertiary, bg: colors.tertiaryLight }} />
                 </>
               )}
+            </View>
+
+            {/* Trouver des clients : liens à partager et pages qui font venir des prospects. */}
+            <View style={styles.group}>
+              <GroupLabel label={t('settings.nav_find_clients')} styles={styles} dotColor={colors.success} />
+              <NavRow icon="link" title={t('links.title')} desc={t('links.nav_desc')} onPress={nav('/(app)/settings-links')} styles={styles} colors={colors} accent={{ fg: colors.success, bg: colors.successLight }} />
+              <View style={styles.sep} />
+              {/* LEAD-PAGE-1 — page publique de prospect. */}
+              <NavRow icon="contact" title={t('lead_page.title')} desc={t('lead_page.nav_desc')} onPress={nav('/(app)/settings-lead-page')} styles={styles} colors={colors} accent={{ fg: colors.success, bg: colors.successLight }} />
             </View>
 
             <View style={styles.group}>

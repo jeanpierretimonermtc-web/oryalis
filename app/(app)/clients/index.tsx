@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
+import { leadOriginText } from '@/features/leads/leadOrigin'
 import { View, Text, Image, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, useWindowDimensions } from 'react-native'
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -408,6 +409,7 @@ function ClientCard({
               <RolePills client={client} brandRoles={brandRoles} linked={brands.length > 0} />
             </View>
             {partnerOf ? <Text style={styles.partnerOf} numberOfLines={1}>🤝 {t('clients.partner_customer_of', { name: partnerOf })}</Text> : null}
+            {leadOriginText(client.lead_provenance, client.lead_intent, t) ? <Text style={styles.partnerOf} numberOfLines={1}>🌐 {leadOriginText(client.lead_provenance, client.lead_intent, t)}</Text> : null}
             {/* Distincte des pills de rôle ci-dessus (même libellé possible pour customer/
                 distributor — voir getPipelineStageLabel) : un libellé de contexte + un texte
                 simple, sans fond coloré, pour ne jamais se confondre visuellement avec un
@@ -530,6 +532,7 @@ function ClientRow({ client, brands = [], brandRoles, partnerOf, onMenuPress }: 
             <RolePills client={client} brandRoles={brandRoles} linked={brands.length > 0} />
           </View>
           {partnerOf ? <Text style={styles.partnerOf} numberOfLines={1}>🤝 {t('clients.partner_customer_of', { name: partnerOf })}</Text> : null}
+            {leadOriginText(client.lead_provenance, client.lead_intent, t) ? <Text style={styles.partnerOf} numberOfLines={1}>🌐 {leadOriginText(client.lead_provenance, client.lead_intent, t)}</Text> : null}
         </View>
         <View style={styles.rowActionCol}>
           {summary && actionTone ? (

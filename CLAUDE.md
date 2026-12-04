@@ -78,6 +78,8 @@ features/
   brands/                  multi-marques : marques, liens contact↔marque, réseau et libellés par marque
   care/                    accompagnements J+N (parcours, favoris, modèles, accueil partenaire)
   leads/                   page publique prospect (app/p/[slug].tsx) : une générale + une par marque
+  links/                   « Mes liens » (table user_links) : réseaux, site, RDV, et par marque commande /
+                            inscription / catalogue. Écran app/(app)/settings-links.tsx, logos LinkKindIcon
 
   ⚠️ Cette liste features/ a été revérifiée le 2026-08-16 (24 sous-dossiers réels contre 9 documentés
   auparavant). Si tu ajoutes un module, mets aussi à jour cette liste dans le même commit.
@@ -351,6 +353,33 @@ Ajouts du 2026-11-29 (exécutés en prod) :
 - `20261129_subscription_first_month.sql` — `brands.first_month_products` (produits « 1er mois seulement »
   retenus par marque : test, kit d'adhésion…) et `recurring_program_occurrences.products` (produits d'un mois
   exceptionnel ; NULL = commande des mois suivants du programme, utilisée aussi par le renouvellement auto).
+
+Ajouts du 2026-12-04 (exécutés en prod) :
+- `20261204_user_links.sql` — table `user_links` : un lien par ligne (`kind` : instagram, facebook, tiktok,
+  youtube, linkedin, whatsapp, website, booking, order, signup, catalog, other), `brand_id` NULL = lien
+  général, sinon lien d'une marque (supprimé avec elle). RLS par utilisateur, aucun accès `anon`. Site web
+  et LinkedIn du profil y ont été recopiés : `profiles.website` / `linkedin_url` ne se saisissent plus
+  (colonnes conservées). Paramètres → groupe « Trouver des clients » (Mes liens + Ma page prospect).
+- `20261205_user_links_landing.sql` — type de lien `landing` (landing page perso d'un conseiller pour une
+  marque, base du futur schéma B). L'écran ne propose par marque que `order` (« Site de commande ») et
+  `landing` ; le nom de chaque lien de marque est personnalisable (colonne `label`).
+- `20261206_landing_leads.sql` — **schéma B** (landing externe → contact Oryalis). `user_links` : `accepts_leads`,
+  `lead_code` (code de liaison `ol_…`, créé par `rotate_landing_lead_code`), `last_lead_at`.
+  `lead_submissions` : `form_id` facultatif, `link_id`, `provenance`, `intent`, `visitor_hash` (empreinte IP salée).
+  `clients.lead_provenance` / `lead_intent` (affichés sur la liste et la fiche). `submit_landing_lead` : réservée à
+  `service_role` (domaine d'origine = domaine du lien, accord obligatoire, 30/h par landing, 5/h par visiteur,
+  doublon du jour mis à jour, plan Gratuit plein → demande gardée `pending`). `submit_public_lead` et la page `/p/`
+  inchangées. Porte d'entrée : `api/landing-lead.js` (région `dub1`, `vercel.json` → `regions`), variables serveur
+  Vercel `SUPABASE_SERVICE_ROLE_KEY` + `LEAD_IP_SALT` (Production, type Secret), `LANDING_LEADS_ENABLED=off`
+  pour couper. Guide pour les landings : `docs/landing-integration.md`.
+- `20261207_landing_sites.sql` — **connexion automatique** (mode recommandé du schéma B). Table `landing_sites`
+  (registre owner : domaine + empreinte SHA-256 de la clé `olk_…`, la clé n'est affichée qu'une fois). `user_links`
+  calcule `lead_host` / `lead_p` depuis l'adresse ; un couple (domaine, p) actif n'appartient qu'à un compte
+  (index unique). `submit_site_lead` (service_role) : appel depuis le serveur de la landing avec sa clé ; l'e-mail
+  transmis doit être celui du compte du conseiller, sinon demande `pending` + validation owner
+  (`owner_list_landing_reviews`, `owner_review_landing_link`). Création du contact factorisée dans
+  `landing_lead_create_contact` (aussi utilisée par le mode code). Console owner → onglet « Landings »
+  (`features/admin/OwnerLandingsPanel.tsx`) ; fonctions owner = rôle owner + 2FA (`is_app_owner`).
 
 Source de vérité TypeScript des rendez-vous : `features/appointments/appointmentTypes.ts`.
 Ne pas se fier à d'anciennes colonnes type `appointment_number`, `appointment_date`, `themes_discussed`,
